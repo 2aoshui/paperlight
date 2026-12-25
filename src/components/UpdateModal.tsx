@@ -1,5 +1,6 @@
 import { CheckCircle2, Download, ExternalLink, RefreshCw, Sparkles, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { BrandMark } from './BrandMark';
 import {
   APP_VERSION,
   RELEASES_URL,
@@ -83,7 +84,7 @@ export function UpdateModal({
       <div className="pl-update-modal" onClick={(e) => e.stopPropagation()}>
         <div className="pl-update-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <img src="/favicon.svg" alt="Paperlight" style={{ width: 26, height: 26 }} />
+            <BrandMark size={26} />
             <div>
               <div style={{ fontSize: 15, fontWeight: 600 }}>Paperlight 轻笺 · 软件更新</div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>

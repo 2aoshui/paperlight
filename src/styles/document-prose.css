@@ -251,7 +251,7 @@
   height: 0;
 }
 
-/* Focus Mode — softly dim non-active blocks like Typora */
+/* Focus Mode — softly dim non-active blocks for distraction-free writing */
 .pl-focus-mode .ProseMirror > * {
   opacity: 0.34;
   transition: opacity 180ms ease;
@@ -653,6 +653,69 @@
 
 .pl-cm-host .cm-selectionBackground {
   background: var(--bg-selection) !important;
+}
+
+.pl-cm-host .cm-placeholder {
+  color: var(--text-faint);
+  font-family: var(--font-ui);
+}
+
+.pl-cm-host .cm-panels {
+  background: var(--bg-chrome);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+}
+
+.pl-cm-host .cm-panels-bottom {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.pl-cm-host .cm-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+}
+
+.pl-cm-host .cm-textfield {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xs);
+  padding: 3px 8px;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.pl-cm-host .cm-textfield:focus {
+  border-color: var(--accent);
+}
+
+.pl-cm-host .cm-button {
+  background: var(--bg-surface);
+  background-image: none;
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xs);
+  padding: 3px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pl-cm-host .cm-button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.pl-cm-host .cm-search label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 
 .pl-html-split {

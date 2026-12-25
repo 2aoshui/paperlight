@@ -225,7 +225,7 @@ export function MarkdownEditor({
 
   return (
     <div className="pl-viewer-container">
-      {/* Subtle Typora-style Formatting Bar */}
+      {/* Minimal Editorial Formatting Bar */}
       <div className="pl-md-toolbar">
         <div className="pl-md-tools">
           {!sourceMode && editor && (

@@ -1,6 +1,7 @@
 import {
   BookOpen,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Code2,
@@ -14,6 +15,7 @@ import {
   FileSpreadsheet,
   FileText,
   Focus,
+  Folder,
   FolderOpen,
   ListTree,
   MoveHorizontal,
@@ -40,6 +42,7 @@ import { ViewerErrorBoundary } from './components/ViewerErrorBoundary';
 import { DocxViewer } from './components/viewers/DocxViewer';
 import { EpubViewer } from './components/viewers/EpubViewer';
 import { HtmlViewer } from './components/viewers/HtmlViewer';
+import { BrandMark } from './components/BrandMark';
 import { MarkdownEditor } from './components/viewers/MarkdownEditor';
 import { PdfViewer } from './components/viewers/PdfViewer';
 import { SpreadsheetViewer } from './components/viewers/SpreadsheetViewer';
@@ -210,6 +213,12 @@ export default function App() {
   const [folderRoot, setFolderRoot] = useState<string | null>(null);
   const [folderPath, setFolderPath] = useState<string | null>(null);
   const [folderEntries, setFolderEntries] = useState<WorkspaceFileEntry[]>([]);
+  const [folderCollapsed, setFolderCollapsed] = useState(false);
+  const [openedCollapsed, setOpenedCollapsed] = useState(false);
+  const [samplesCollapsed, setSamplesCollapsed] = useState<boolean>(
+    () => localStorage.getItem('pl_samples_collapsed') === 'true'
+  );
+  const [expandedSubdirs, setExpandedSubdirs] = useState<Record<string, WorkspaceFileEntry[]>>({});
 
   const dragCounterRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
@@ -259,6 +268,10 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('pl_show_samples', String(showSamples));
   }, [showSamples]);
+
+  useEffect(() => {
+    localStorage.setItem('pl_samples_collapsed', String(samplesCollapsed));
+  }, [samplesCollapsed]);
 
   // Restore last opened session on startup/reload so files are never wiped
   useEffect(() => {
@@ -601,6 +614,8 @@ export default function App() {
         setFolderRoot(res.rootName);
         setFolderPath(res.rootPath);
         setFolderEntries(res.entries);
+        setExpandedSubdirs({});
+        setFolderCollapsed(false);
         setSidebarOpen(true);
         setSidebarTab('files');
       }
@@ -609,17 +624,58 @@ export default function App() {
     }
   }, [notify]);
 
+  const handleCloseFolder = useCallback(() => {
+    setFolderRoot(null);
+    setFolderPath(null);
+    setFolderEntries([]);
+    setExpandedSubdirs({});
+  }, []);
+
   const handleRefreshFolder = useCallback(async () => {
     if (!folderPath || !isTauri) return;
     try {
       const res = await readTauriDirByPath(folderPath);
       setFolderRoot(res.rootName);
       setFolderEntries(res.entries);
+      // Refresh currently expanded subdirectories too
+      const expandedKeys = Object.keys(expandedSubdirs);
+      if (expandedKeys.length > 0) {
+        const nextExpanded: Record<string, WorkspaceFileEntry[]> = {};
+        for (const dirPath of expandedKeys) {
+          try {
+            const sub = await readTauriDirByPath(dirPath);
+            nextExpanded[dirPath] = sub.entries;
+          } catch {
+            // Subdirectory removed
+          }
+        }
+        setExpandedSubdirs(nextExpanded);
+      }
       notify('已刷新目录文件列表');
     } catch (err) {
       notify(err instanceof Error ? err.message : '刷新目录失败');
     }
-  }, [folderPath, isTauri, notify]);
+  }, [folderPath, expandedSubdirs, isTauri, notify]);
+
+  const handleToggleSubdir = useCallback(
+    async (dirPath: string) => {
+      if (expandedSubdirs[dirPath]) {
+        setExpandedSubdirs((prev) => {
+          const next = { ...prev };
+          delete next[dirPath];
+          return next;
+        });
+        return;
+      }
+      try {
+        const res = await readTauriDirByPath(dirPath);
+        setExpandedSubdirs((prev) => ({ ...prev, [dirPath]: res.entries }));
+      } catch (err) {
+        notify(err instanceof Error ? err.message : '读取子目录失败');
+      }
+    },
+    [expandedSubdirs, notify]
+  );
 
   const handleOpenSample = useCallback(
     async (sample: SampleFileDescriptor) => {
@@ -1136,7 +1192,7 @@ export default function App() {
     [openOrFocusDocs, notify]
   );
 
-  // Global keyboard shortcuts (Typora / VS Code muscle memory)
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -1378,7 +1434,7 @@ export default function App() {
               onClick={() => setActiveDocId(null)}
               title="返回欢迎主页"
             >
-              <img src="/favicon.svg" alt="Paperlight" />
+              <BrandMark size={20} />
               <span className="pl-logo-title">Paperlight</span>
               <span className="pl-logo-sub">轻笺</span>
             </button>
@@ -1813,48 +1869,125 @@ export default function App() {
           <div className="pl-sidebar-body" onContextMenu={openSidebarContextMenu}>
             {sidebarTab === 'files' ? (
               <>
-                {/* Opened Folder (Tauri desktop) */}
+                {/* Opened Folder (Tauri desktop) — Collapsible + Recursive Subfolders */}
                 {folderRoot && (
                   <>
                     <div className="pl-sidebar-section-header">
-                      <span>{folderRoot}</span>
                       <button
                         type="button"
-                        className="pl-sidebar-section-action"
-                        onClick={handleRefreshFolder}
-                        title="刷新目录"
+                        className="pl-sidebar-section-toggle"
+                        onClick={() => setFolderCollapsed((v) => !v)}
+                        title={folderCollapsed ? '展开目录' : '折叠目录'}
                       >
-                        <RefreshCw size={11} />
+                        {folderCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                        <span>{folderRoot}</span>
                       </button>
-                    </div>
-                    <div className="pl-file-list">
-                      {folderEntries.map((entry) => (
+                      <div className="pl-sidebar-section-actions">
                         <button
-                          key={entry.path}
                           type="button"
-                          className="pl-file-item"
-                          onContextMenu={(e) => openFolderEntryContextMenu(e, entry)}
-                          onClick={async () => {
-                            if (entry.isDir) return;
-                            try {
-                              const loaded = await readTauriFileByPath(entry.path);
-                              openOrFocusDocs([loaded]);
-                            } catch (err) {
-                              notify(err instanceof Error ? err.message : '读取文件失败');
-                            }
-                          }}
+                          className="pl-sidebar-section-action"
+                          onClick={handleRefreshFolder}
+                          title="刷新目录"
                         >
-                          <FileText size={14} style={{ flexShrink: 0, opacity: 0.7 }} />
-                          <span className="pl-file-item-name">{entry.name}</span>
+                          <RefreshCw size={11} />
                         </button>
-                      ))}
+                        <button
+                          type="button"
+                          className="pl-sidebar-section-action"
+                          onClick={handleCloseFolder}
+                          title="关闭当前目录"
+                        >
+                          <X size={11} />
+                        </button>
+                      </div>
                     </div>
+                    {!folderCollapsed && (
+                      <div className="pl-file-list">
+                        {(() => {
+                          const renderEntries = (
+                            entries: WorkspaceFileEntry[],
+                            depth: number
+                          ): React.ReactNode =>
+                            entries.map((entry) => {
+                              const isExpanded = Boolean(expandedSubdirs[entry.path]);
+                              return (
+                                <div key={entry.path}>
+                                  <button
+                                    type="button"
+                                    className="pl-file-item"
+                                    style={{ paddingLeft: `${8 + depth * 14}px` }}
+                                    onContextMenu={(e) => openFolderEntryContextMenu(e, entry)}
+                                    onClick={async () => {
+                                      if (entry.isDir) {
+                                        await handleToggleSubdir(entry.path);
+                                        return;
+                                      }
+                                      try {
+                                        const loaded = await readTauriFileByPath(entry.path);
+                                        openOrFocusDocs([loaded]);
+                                      } catch (err) {
+                                        notify(err instanceof Error ? err.message : '读取文件失败');
+                                      }
+                                    }}
+                                  >
+                                    {entry.isDir ? (
+                                      <>
+                                        {isExpanded ? (
+                                          <ChevronDown size={12} style={{ flexShrink: 0, opacity: 0.7 }} />
+                                        ) : (
+                                          <ChevronRight size={12} style={{ flexShrink: 0, opacity: 0.7 }} />
+                                        )}
+                                        {isExpanded ? (
+                                          <FolderOpen size={14} style={{ flexShrink: 0, opacity: 0.85 }} />
+                                        ) : (
+                                          <Folder size={14} style={{ flexShrink: 0, opacity: 0.75 }} />
+                                        )}
+                                      </>
+                                    ) : (
+                                      <FileText size={14} style={{ flexShrink: 0, opacity: 0.7 }} />
+                                    )}
+                                    <span className="pl-file-item-name">{entry.name}</span>
+                                  </button>
+                                  {entry.isDir && isExpanded && (
+                                    <div>
+                                      {expandedSubdirs[entry.path].length > 0 ? (
+                                        renderEntries(expandedSubdirs[entry.path], depth + 1)
+                                      ) : (
+                                        <div
+                                          style={{
+                                            paddingLeft: `${28 + depth * 14}px`,
+                                            paddingTop: 3,
+                                            paddingBottom: 3,
+                                            fontSize: 11.5,
+                                            color: 'var(--text-faint)',
+                                          }}
+                                        >
+                                          （空文件夹）
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            });
+                          return renderEntries(folderEntries, 0);
+                        })()}
+                      </div>
+                    )}
                   </>
                 )}
 
-                {/* Currently Opened Tabs */}
+                {/* Currently Opened Tabs — Collapsible */}
                 <div className="pl-sidebar-section-header">
-                  <span>已打开 ({docs.length})</span>
+                  <button
+                    type="button"
+                    className="pl-sidebar-section-toggle"
+                    onClick={() => setOpenedCollapsed((v) => !v)}
+                    title={openedCollapsed ? '展开已打开文档' : '折叠已打开文档'}
+                  >
+                    {openedCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                    <span>已打开 ({docs.length})</span>
+                  </button>
                   <button
                     type="button"
                     className="pl-sidebar-section-action"
@@ -1864,65 +1997,76 @@ export default function App() {
                     + 新建类型
                   </button>
                 </div>
-                {docs.length > 0 ? (
-                  <div className="pl-file-list">
-                    {docs.map((doc) => (
-                      <button
-                        key={doc.id}
-                        type="button"
-                        className={`pl-file-item ${doc.id === activeDocId ? 'is-active' : ''}`}
-                        onClick={() => setActiveDocId(doc.id)}
-                        onContextMenu={(e) => openDocContextMenu(e, doc)}
-                        title="左键切换，右键可重命名 / 另存为 / 副本 / 关闭"
-                      >
-                        <FormatIcon format={doc.format} />
-                        <div className="pl-file-item-text">
-                          <span className="pl-file-item-name">
-                            {doc.name}
-                            {doc.isDirty ? ' ·' : ''}
-                          </span>
-                        </div>
-                        <span className="pl-file-ext">
-                          {getFormatBadge(doc.format, doc.extension)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div
-                    style={{
-                      padding: '8px 10px 14px',
-                      fontSize: 12,
-                      color: 'var(--text-muted)',
-                    }}
-                  >
-                    暂无打开的文档，点击上方「+ 新建类型」或拖入文件。
-                  </div>
-                )}
-
-                {/* Multi-Format Sample Library (can be hidden in Settings) */}
-                {showSamples && (
-                  <>
-                    <div className="pl-sidebar-section-header">
-                      <span>多格式示例库</span>
-                    </div>
+                {!openedCollapsed &&
+                  (docs.length > 0 ? (
                     <div className="pl-file-list">
-                      {SAMPLE_FILES.map((sample) => (
+                      {docs.map((doc) => (
                         <button
-                          key={sample.id}
+                          key={doc.id}
                           type="button"
-                          className={`pl-file-item ${activeDocId === sample.id ? 'is-active' : ''}`}
-                          onClick={() => handleOpenSample(sample)}
+                          className={`pl-file-item ${doc.id === activeDocId ? 'is-active' : ''}`}
+                          onClick={() => setActiveDocId(doc.id)}
+                          onContextMenu={(e) => openDocContextMenu(e, doc)}
+                          title="左键切换，右键可重命名 / 另存为 / 副本 / 关闭"
                         >
-                          <FormatIcon format={sample.format} />
+                          <FormatIcon format={doc.format} />
                           <div className="pl-file-item-text">
-                            <span className="pl-file-item-name">{sample.name}</span>
-                            <span className="pl-file-item-meta">{sample.description}</span>
+                            <span className="pl-file-item-name">
+                              {doc.name}
+                              {doc.isDirty ? ' ·' : ''}
+                            </span>
                           </div>
-                          <span className="pl-file-ext">{sample.category}</span>
+                          <span className="pl-file-ext">
+                            {getFormatBadge(doc.format, doc.extension)}
+                          </span>
                         </button>
                       ))}
                     </div>
+                  ) : (
+                    <div
+                      style={{
+                        padding: '8px 10px 14px',
+                        fontSize: 12,
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      暂无打开的文档，点击上方「+ 新建类型」或拖入文件。
+                    </div>
+                  ))}
+
+                {/* Multi-Format Sample Library — Collapsible & Hideable */}
+                {showSamples && (
+                  <>
+                    <div className="pl-sidebar-section-header">
+                      <button
+                        type="button"
+                        className="pl-sidebar-section-toggle"
+                        onClick={() => setSamplesCollapsed((v) => !v)}
+                        title={samplesCollapsed ? '展开多格式示例库' : '折叠多格式示例库'}
+                      >
+                        {samplesCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                        <span>多格式示例库 ({SAMPLE_FILES.length})</span>
+                      </button>
+                    </div>
+                    {!samplesCollapsed && (
+                      <div className="pl-file-list">
+                        {SAMPLE_FILES.map((sample) => (
+                          <button
+                            key={sample.id}
+                            type="button"
+                            className={`pl-file-item ${activeDocId === sample.id ? 'is-active' : ''}`}
+                            onClick={() => handleOpenSample(sample)}
+                          >
+                            <FormatIcon format={sample.format} />
+                            <div className="pl-file-item-text">
+                              <span className="pl-file-item-name">{sample.name}</span>
+                              <span className="pl-file-item-meta">{sample.description}</span>
+                            </div>
+                            <span className="pl-file-ext">{sample.category}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </>
                 )}
               </>
@@ -1983,7 +2127,7 @@ export default function App() {
             <div className="pl-welcome">
               <div className="pl-welcome-inner">
                 <div className="pl-welcome-head">
-                  <img src="/favicon.svg" alt="Paperlight" />
+                  <BrandMark size={44} />
                   <div>
                     <h1>Paperlight 轻笺</h1>
                     <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 2 }}>
@@ -1992,7 +2136,7 @@ export default function App() {
                   </div>
                 </div>
                 <p className="pl-welcome-lead">
-                  像 Typora 一样安静纯粹地写作与阅读。直接将电脑里的 Markdown、Word、PDF、Excel、CSV、JSON、YAML、HTML、EPUB 或源代码文件拖入此窗口即可打开。
+                  轻如纸笺，光洁通透。专注于安静、纯粹的本地文档阅读与写作——直接将电脑里的 Markdown、Word、PDF、Excel、CSV、JSON、YAML、HTML、EPUB 或源代码文件拖入此窗口即可打开。
                 </p>
 
                 <div className="pl-welcome-actions">
@@ -2056,6 +2200,7 @@ export default function App() {
                 />
               ) : activeDoc.format === 'docx' && activeDoc.binaryContent ? (
                 <DocxViewer
+                  key={activeDoc.id}
                   name={activeDoc.name}
                   binary={activeDoc.binaryContent}
                   onOutlineChange={setOutline}
@@ -2065,6 +2210,7 @@ export default function App() {
                 />
               ) : activeDoc.format === 'pdf' && activeDoc.binaryContent ? (
                 <PdfViewer
+                  key={activeDoc.id}
                   binary={activeDoc.binaryContent}
                   onOutlineChange={setOutline}
                   onStatsChange={setStats}
@@ -2072,6 +2218,7 @@ export default function App() {
                 />
               ) : activeDoc.format === 'spreadsheet' ? (
                 <SpreadsheetViewer
+                  key={activeDoc.id}
                   name={activeDoc.name}
                   extension={activeDoc.extension}
                   textContent={activeDoc.textContent}
@@ -2083,6 +2230,7 @@ export default function App() {
                 />
               ) : activeDoc.format === 'json' || activeDoc.format === 'yaml' ? (
                 <StructuredDataViewer
+                  key={activeDoc.id}
                   format={activeDoc.format}
                   content={activeDoc.textContent || ''}
                   onChange={(next) => handleUpdateText(activeDoc.id, next)}
@@ -2092,6 +2240,7 @@ export default function App() {
                 />
               ) : activeDoc.format === 'html' ? (
                 <HtmlViewer
+                  key={activeDoc.id}
                   content={activeDoc.textContent || ''}
                   onChange={(next) => handleUpdateText(activeDoc.id, next)}
                   onOutlineChange={setOutline}
@@ -2099,6 +2248,7 @@ export default function App() {
                 />
               ) : activeDoc.format === 'epub' && activeDoc.binaryContent ? (
                 <EpubViewer
+                  key={activeDoc.id}
                   binary={activeDoc.binaryContent}
                   onOutlineChange={setOutline}
                   onStatsChange={setStats}
@@ -2106,6 +2256,7 @@ export default function App() {
                 />
               ) : (
                 <TextCodeViewer
+                  key={activeDoc.id}
                   extension={activeDoc.extension}
                   content={activeDoc.textContent || ''}
                   onChange={(next) => handleUpdateText(activeDoc.id, next)}

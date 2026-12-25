@@ -1,6 +1,6 @@
 /* ==========================================================================
    Paperlight (轻笺) — Core Design System & Themes
-   Calm, paper-first, distraction-free typography inspired by Typora.
+   Calm, paper-first, distraction-free editorial typography.
    ========================================================================== */
 
 :root,
@@ -697,12 +697,50 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 8px 4px;
+  gap: 4px;
+  padding: 5px 4px 4px;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-muted);
+}
+
+.pl-sidebar-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.pl-sidebar-section-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.pl-sidebar-section-toggle span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pl-sidebar-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .pl-sidebar-section-action {
@@ -727,7 +765,7 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .pl-file-item {
@@ -1007,7 +1045,7 @@ textarea {
   border-color: var(--accent);
 }
 
-/* Status Bar (Bottom, subtle Typora style) */
+/* Status Bar (Bottom, minimal editorial chrome) */
 .pl-statusbar {
   height: var(--statusbar-height);
   display: flex;

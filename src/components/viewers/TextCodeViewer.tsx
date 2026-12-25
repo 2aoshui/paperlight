@@ -1,8 +1,8 @@
-import { Copy, WrapText } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Copy, Search, WrapText } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import type { DocumentStats, OutlineItem } from '../../types/document';
 import { computeTextStats } from '../../utils/formatDetector';
-import { CodeEditor } from './CodeEditor';
+import { CodeEditor, type CodeEditorHandle } from './CodeEditor';
 
 interface TextCodeViewerProps {
   extension: string;
@@ -22,6 +22,7 @@ export function TextCodeViewer({
   onNotify,
 }: TextCodeViewerProps) {
   const [wordWrap, setWordWrap] = useState(true);
+  const editorRef = useRef<CodeEditorHandle>(null);
 
   useEffect(() => {
     const s = computeTextStats(content);
@@ -39,10 +40,19 @@ export function TextCodeViewer({
       <div className="pl-subbar">
         <div className="pl-subbar-group">
           <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', fontWeight: 500 }}>
-            {extension.toUpperCase() || 'TXT'} 编辑器 · 支持 Ctrl+F 查找替换
+            {extension.toUpperCase() || 'TXT'} 编辑器
           </span>
         </div>
         <div className="pl-subbar-group">
+          <button
+            type="button"
+            className="pl-pill-btn"
+            onClick={() => editorRef.current?.openFindReplace()}
+            title="打开查找与全局替换面板 (Ctrl+F)"
+          >
+            <Search size={13} />
+            查找替换
+          </button>
           <button
             type="button"
             className={`pl-pill-btn ${wordWrap ? 'is-active' : ''}`}
@@ -65,7 +75,14 @@ export function TextCodeViewer({
         </div>
       </div>
 
-      <CodeEditor value={content} extension={extension} wordWrap={wordWrap} onChange={onChange} />
+      <CodeEditor
+        ref={editorRef}
+        value={content}
+        extension={extension}
+        wordWrap={wordWrap}
+        placeholder="开始输入或直接粘贴文本/代码…"
+        onChange={onChange}
+      />
     </div>
   );
 }

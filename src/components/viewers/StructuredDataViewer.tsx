@@ -1,17 +1,22 @@
 import * as yaml from 'js-yaml';
 import {
+  ArrowDownAZ,
   ArrowLeftRight,
+  Braces,
   ChevronDown,
   ChevronRight,
   Code2,
   Copy,
   GitFork,
+  Minimize2,
+  Search,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DocumentStats, OutlineItem } from '../../types/document';
 import { computeTextStats } from '../../utils/formatDetector';
-import { CodeEditor } from './CodeEditor';
+import { CodeEditor, type CodeEditorHandle } from './CodeEditor';
 
 interface StructuredDataViewerProps {
   format: 'json' | 'yaml';
@@ -29,6 +34,22 @@ interface TreeNodeProps {
   depth: number;
   filter: string;
   onCopy: (text: string) => void;
+}
+
+function sortKeysDeep(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(sortKeysDeep);
+  }
+  if (value !== null && typeof value === 'object') {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort((a, b) =>
+      a.localeCompare(b)
+    )) {
+      sorted[key] = sortKeysDeep((value as Record<string, unknown>)[key]);
+    }
+    return sorted;
+  }
+  return value;
 }
 
 function matchesFilter(key: string | undefined, value: unknown, filter: string): boolean {
@@ -143,22 +164,32 @@ export function StructuredDataViewer({
   onStatsChange,
   onNotify,
 }: StructuredDataViewerProps) {
-  const [viewMode, setViewMode] = useState<'tree' | 'code'>('tree');
+  // Default to Source Code editor so users can immediately paste, format, minify, or find/replace
+  const [viewMode, setViewMode] = useState<'code' | 'tree'>('code');
   const [filter, setFilter] = useState('');
+  const editorRef = useRef<CodeEditorHandle>(null);
+
+  const isEmpty = content.trim().length === 0;
 
   const parsed = useMemo(() => {
+    if (isEmpty) {
+      return { data: null, error: '' };
+    }
     try {
       const data = format === 'json' ? JSON.parse(content) : yaml.load(content);
       return { data, error: '' };
     } catch (err) {
       return { data: null, error: err instanceof Error ? err.message : '语法解析失败' };
     }
-  }, [content, format]);
+  }, [content, format, isEmpty]);
 
   useEffect(() => {
     const s = computeTextStats(content);
+    const statusLabel = isEmpty
+      ? `${format.toUpperCase()} · 空白（直接粘贴内容即可格式化与校验）`
+      : `${format.toUpperCase()} ${parsed.error ? '· 语法错误' : '· 有效'}`;
     onStatsChange({
-      label: `${format.toUpperCase()} ${parsed.error ? '· 语法错误' : '· 有效'}`,
+      label: statusLabel,
       lines: s.lines,
       chars: s.chars,
     });
@@ -175,20 +206,79 @@ export function StructuredDataViewer({
     } else {
       onOutlineChange([]);
     }
-  }, [content, format, parsed, onOutlineChange, onStatsChange]);
+  }, [content, format, isEmpty, parsed, onOutlineChange, onStatsChange]);
 
   const handleFormat = () => {
-    if (parsed.error) return;
+    if (isEmpty || parsed.error) return;
     if (format === 'json') {
       onChange(JSON.stringify(parsed.data, null, 2) + '\n');
     } else {
       onChange(yaml.dump(parsed.data, { indent: 2, lineWidth: 100 }));
     }
-    onNotify('已完成美化格式化');
+    onNotify('已完成格式化美化');
+  };
+
+  const handleMinify = () => {
+    if (format !== 'json' || isEmpty || parsed.error) return;
+    onChange(JSON.stringify(parsed.data));
+    onNotify('已压缩为单行 JSON');
+  };
+
+  const handleSortKeys = () => {
+    if (isEmpty || parsed.error) return;
+    const sorted = sortKeysDeep(parsed.data);
+    if (format === 'json') {
+      onChange(JSON.stringify(sorted, null, 2) + '\n');
+    } else {
+      onChange(yaml.dump(sorted, { indent: 2, lineWidth: 100 }));
+    }
+    onNotify('已按键名 A–Z 排序');
+  };
+
+  const handleToggleEscape = () => {
+    if (format !== 'json' || isEmpty) return;
+    const trimmed = content.trim();
+    // Case 1: Content is a JSON-encoded string literal like "{\"a\":1}" -> unescape & format
+    if (!parsed.error && typeof parsed.data === 'string') {
+      try {
+        const inner = JSON.parse(parsed.data);
+        onChange(JSON.stringify(inner, null, 2) + '\n');
+        onNotify('已去除转义并格式化 JSON');
+        return;
+      } catch {
+        // Fall through
+      }
+    }
+    // Case 2: Raw escaped JSON without outer quotes like {\"a\":1} -> unescape
+    if (trimmed.includes('\\"')) {
+      try {
+        const unescaped = JSON.parse(`"${trimmed.replace(/(^"|"$)/g, '')}"`);
+        const inner = JSON.parse(unescaped);
+        onChange(JSON.stringify(inner, null, 2) + '\n');
+        onNotify('已去除转义并格式化 JSON');
+        return;
+      } catch {
+        // Fall through to escaping
+      }
+    }
+    // Case 3: Valid JSON object/array -> escape into a compact JSON string literal
+    if (!parsed.error) {
+      onChange(JSON.stringify(JSON.stringify(parsed.data)));
+      onNotify('已转义为 JSON 字符串');
+    }
+  };
+
+  const handleFindReplace = () => {
+    if (viewMode !== 'code') {
+      setViewMode('code');
+      requestAnimationFrame(() => editorRef.current?.openFindReplace());
+      return;
+    }
+    editorRef.current?.openFindReplace();
   };
 
   const handleConvertCopy = () => {
-    if (parsed.error) return;
+    if (isEmpty || parsed.error) return;
     const converted =
       format === 'json'
         ? yaml.dump(parsed.data, { indent: 2 })
@@ -197,6 +287,8 @@ export function StructuredDataViewer({
     onNotify(format === 'json' ? '已转换为 YAML 并复制到剪贴板' : '已转换为 JSON 并复制到剪贴板');
   };
 
+  const canTransform = !isEmpty && !parsed.error;
+
   return (
     <div className="pl-viewer-container">
       <div className="pl-subbar">
@@ -204,19 +296,21 @@ export function StructuredDataViewer({
           <div className="pl-segmented">
             <button
               type="button"
-              className={`pl-segmented-btn ${viewMode === 'tree' ? 'is-active' : ''}`}
-              onClick={() => setViewMode('tree')}
-            >
-              <GitFork size={13} />
-              结构树
-            </button>
-            <button
-              type="button"
               className={`pl-segmented-btn ${viewMode === 'code' ? 'is-active' : ''}`}
               onClick={() => setViewMode('code')}
             >
               <Code2 size={13} />
               源码编辑
+            </button>
+            <button
+              type="button"
+              className={`pl-segmented-btn ${viewMode === 'tree' ? 'is-active' : ''}`}
+              onClick={() => setViewMode('tree')}
+              disabled={isEmpty || Boolean(parsed.error)}
+              title={isEmpty ? '粘贴有效内容后可查看结构树' : '可视化折叠结构树'}
+            >
+              <GitFork size={13} />
+              结构树
             </button>
           </div>
 
@@ -236,26 +330,106 @@ export function StructuredDataViewer({
             type="button"
             className="pl-pill-btn"
             onClick={handleFormat}
-            disabled={Boolean(parsed.error)}
+            disabled={!canTransform}
+            title="格式化美化（2 空格缩进）"
           >
             <Sparkles size={13} />
             格式化
           </button>
+
+          {format === 'json' && (
+            <button
+              type="button"
+              className="pl-pill-btn"
+              onClick={handleMinify}
+              disabled={!canTransform}
+              title="去除换行与空格，压缩成一行"
+            >
+              <Minimize2 size={13} />
+              压缩一行
+            </button>
+          )}
+
+          {format === 'json' && (
+            <button
+              type="button"
+              className="pl-pill-btn"
+              onClick={handleToggleEscape}
+              disabled={isEmpty}
+              title="智能转义 / 去除转义"
+            >
+              <Braces size={13} />
+              转义/去转义
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="pl-pill-btn"
+            onClick={handleSortKeys}
+            disabled={!canTransform}
+            title="按键名 A–Z 排序"
+          >
+            <ArrowDownAZ size={13} />
+            键排序
+          </button>
+
+          <button
+            type="button"
+            className="pl-pill-btn"
+            onClick={handleFindReplace}
+            title="查找与全局替换 (Ctrl+F)"
+          >
+            <Search size={13} />
+            查找替换
+          </button>
+
           <button
             type="button"
             className="pl-pill-btn"
             onClick={handleConvertCopy}
-            disabled={Boolean(parsed.error)}
+            disabled={!canTransform}
+            title={`转换为 ${format === 'json' ? 'YAML' : 'JSON'} 并复制`}
           >
             <ArrowLeftRight size={13} />
-            复制为 {format === 'json' ? 'YAML' : 'JSON'}
+            转 {format === 'json' ? 'YAML' : 'JSON'}
+          </button>
+
+          <button
+            type="button"
+            className="pl-pill-btn"
+            onClick={() => {
+              navigator.clipboard?.writeText(content);
+              onNotify('已复制全部内容');
+            }}
+            disabled={isEmpty}
+            title="复制全文"
+          >
+            <Copy size={13} />
+            复制
+          </button>
+
+          <button
+            type="button"
+            className="pl-pill-btn"
+            onClick={() => {
+              onChange('');
+              setViewMode('code');
+              requestAnimationFrame(() => editorRef.current?.focus());
+            }}
+            disabled={isEmpty}
+            title="清空内容"
+          >
+            <Trash2 size={13} />
           </button>
         </div>
       </div>
 
-      {parsed.error && <div className="pl-banner is-error">解析错误：{parsed.error}</div>}
+      {!isEmpty && parsed.error && (
+        <div className="pl-banner is-error">解析错误：{parsed.error}</div>
+      )}
 
-      {viewMode === 'tree' && !parsed.error ? (
+      {viewMode === 'tree' && canTransform ? (
         <div className="pl-tree-scroll">
           <JsonTreeNode
             value={parsed.data}
@@ -269,7 +443,17 @@ export function StructuredDataViewer({
           />
         </div>
       ) : (
-        <CodeEditor value={content} extension={format} onChange={onChange} />
+        <CodeEditor
+          ref={editorRef}
+          value={content}
+          extension={format}
+          placeholder={
+            format === 'json'
+              ? '直接在此粘贴或输入 JSON 内容… 支持格式化、压缩一行、转义/去转义、键排序、全局查找替换与结构树视图'
+              : '直接在此粘贴或输入 YAML 内容… 支持语法校验、格式化、键排序、查找替换与结构树视图'
+          }
+          onChange={onChange}
+        />
       )}
     </div>
   );

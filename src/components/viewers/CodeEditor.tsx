@@ -10,16 +10,23 @@ import { rust } from '@codemirror/lang-rust';
 import { sql } from '@codemirror/lang-sql';
 import { xml } from '@codemirror/lang-xml';
 import { yaml } from '@codemirror/lang-yaml';
+import { openSearchPanel } from '@codemirror/search';
 import { EditorState, type Extension } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+import { EditorView, placeholder as cmPlaceholder } from '@codemirror/view';
 import { basicSetup } from 'codemirror';
-import { useEffect, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+
+export interface CodeEditorHandle {
+  openFindReplace: () => void;
+  focus: () => void;
+}
 
 interface CodeEditorProps {
   value: string;
   extension?: string;
   wordWrap?: boolean;
   readOnly?: boolean;
+  placeholder?: string;
   onChange?: (next: string) => void;
 }
 
@@ -83,17 +90,31 @@ function getLanguageExtension(ext?: string): Extension | null {
   }
 }
 
-export function CodeEditor({
-  value,
-  extension,
-  wordWrap = true,
-  readOnly = false,
-  onChange,
-}: CodeEditorProps) {
+export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor(
+  { value, extension, wordWrap = true, readOnly = false, placeholder, onChange },
+  ref
+) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
+  const isSyncingExternalRef = useRef(false);
   onChangeRef.current = onChange;
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      openFindReplace: () => {
+        const view = viewRef.current;
+        if (!view) return;
+        view.focus();
+        openSearchPanel(view);
+      },
+      focus: () => {
+        viewRef.current?.focus();
+      },
+    }),
+    []
+  );
 
   useEffect(() => {
     const host = hostRef.current;
@@ -102,7 +123,7 @@ export function CodeEditor({
     const extensions: Extension[] = [
       basicSetup,
       EditorView.updateListener.of((update) => {
-        if (update.docChanged && onChangeRef.current) {
+        if (update.docChanged && !isSyncingExternalRef.current && onChangeRef.current) {
           onChangeRef.current(update.state.doc.toString());
         }
       }),
@@ -114,6 +135,10 @@ export function CodeEditor({
 
     if (readOnly) {
       extensions.push(EditorState.readOnly.of(true));
+    }
+
+    if (placeholder) {
+      extensions.push(cmPlaceholder(placeholder));
     }
 
     const lang = getLanguageExtension(extension);
@@ -137,21 +162,26 @@ export function CodeEditor({
       view.destroy();
       viewRef.current = null;
     };
-    // Recreate editor when language, wrap, or readonly mode changes
+    // Recreate editor when language, wrap, placeholder, or readonly mode changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [extension, wordWrap, readOnly]);
+  }, [extension, wordWrap, readOnly, placeholder]);
 
-  // Keep doc synced when external value changes (e.g., switching tabs or formatting)
+  // Keep doc synced when external value changes (without falsely marking file dirty)
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     const current = view.state.doc.toString();
     if (current !== value) {
-      view.dispatch({
-        changes: { from: 0, to: current.length, insert: value },
-      });
+      isSyncingExternalRef.current = true;
+      try {
+        view.dispatch({
+          changes: { from: 0, to: current.length, insert: value },
+        });
+      } finally {
+        isSyncingExternalRef.current = false;
+      }
     }
   }, [value]);
 
   return <div ref={hostRef} className="pl-cm-host" />;
-}
+});

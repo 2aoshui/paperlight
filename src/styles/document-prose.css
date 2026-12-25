@@ -1,0 +1,729 @@
+/* ==========================================================================
+   Paperlight — Document Prose, TipTap WYSIWYG, & Multi-Format Viewers
+   ========================================================================== */
+
+.pl-prose {
+  font-family: var(--doc-font);
+  font-size: var(--doc-font-size);
+  line-height: var(--doc-line-height);
+  color: var(--text-primary);
+  word-wrap: break-word;
+  outline: none;
+}
+
+.pl-prose > *:first-child {
+  margin-top: 0;
+}
+
+.pl-prose h1,
+.pl-prose h2,
+.pl-prose h3,
+.pl-prose h4,
+.pl-prose h5,
+.pl-prose h6 {
+  font-weight: 700;
+  line-height: 1.32;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  margin: 1.65em 0 0.65em;
+  scroll-margin-top: 24px;
+}
+
+.pl-prose h1 {
+  font-size: 2.05em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.pl-prose h2 {
+  font-size: 1.55em;
+  padding-bottom: 0.22em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.pl-prose h3 {
+  font-size: 1.25em;
+}
+
+.pl-prose h4 {
+  font-size: 1.08em;
+}
+
+.pl-prose p {
+  margin: 0.85em 0;
+}
+
+.pl-prose a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: rgba(184, 93, 59, 0.35);
+  text-underline-offset: 3px;
+}
+
+.pl-prose a:hover {
+  text-decoration-color: var(--accent);
+}
+
+.pl-prose strong {
+  font-weight: 650;
+}
+
+.pl-prose mark {
+  background: rgba(235, 198, 92, 0.38);
+  color: inherit;
+  padding: 0.05em 0.22em;
+  border-radius: 3px;
+}
+
+[data-theme='night'] .pl-prose mark {
+  background: rgba(217, 167, 106, 0.28);
+}
+
+.pl-prose blockquote {
+  margin: 1.2em 0;
+  padding: 0.15em 0 0.15em 1.15em;
+  border-left: 3px solid var(--accent);
+  color: var(--text-secondary);
+}
+
+.pl-prose blockquote p {
+  margin: 0.4em 0;
+}
+
+.pl-prose ul,
+.pl-prose ol {
+  margin: 0.75em 0;
+  padding-left: 1.65em;
+}
+
+.pl-prose li {
+  margin: 0.28em 0;
+}
+
+.pl-prose li > p {
+  margin: 0.25em 0;
+}
+
+/* Task Lists */
+.pl-prose ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 0.2em;
+}
+
+.pl-prose ul[data-type='taskList'] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55em;
+}
+
+.pl-prose ul[data-type='taskList'] li > label {
+  flex-shrink: 0;
+  margin-top: 0.28em;
+  user-select: none;
+}
+
+.pl-prose ul[data-type='taskList'] li > label input[type='checkbox'] {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.pl-prose ul[data-type='taskList'] li[data-checked='true'] > div {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+/* Inline Code & Code Blocks */
+.pl-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.87em;
+  padding: 0.15em 0.38em;
+  border-radius: var(--radius-xs);
+  background: var(--bg-code);
+  color: var(--text-primary);
+}
+
+.pl-prose pre {
+  margin: 1.25em 0;
+  padding: 15px 18px;
+  border-radius: var(--radius-md);
+  background: var(--bg-code-block);
+  border: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  line-height: 1.6;
+}
+
+.pl-prose pre code {
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  font-size: inherit;
+}
+
+/* Syntax highlight tokens */
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-built_in {
+  color: var(--hljs-keyword);
+}
+
+.hljs-string,
+.hljs-doctag,
+.hljs-regexp {
+  color: var(--hljs-string);
+}
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet {
+  color: var(--hljs-number);
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--hljs-comment);
+  font-style: italic;
+}
+
+.hljs-title,
+.hljs-section,
+.hljs-type,
+.hljs-class .hljs-title {
+  color: var(--hljs-title);
+}
+
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-property {
+  color: var(--hljs-attr);
+}
+
+/* Tables */
+.pl-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.35em 0;
+  font-size: 0.92em;
+  overflow: hidden;
+}
+
+.pl-prose th,
+.pl-prose td {
+  border: 1px solid var(--border-default);
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.pl-prose th {
+  background: var(--bg-sidebar);
+  font-weight: 600;
+}
+
+.pl-prose tr:nth-child(even) td {
+  background: rgba(128, 128, 128, 0.025);
+}
+
+.pl-prose hr {
+  border: none;
+  border-top: 1px solid var(--border-default);
+  margin: 2em 0;
+}
+
+.pl-prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+  display: block;
+  margin: 1.2em auto;
+}
+
+/* Placeholder in TipTap */
+.pl-prose p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--text-faint);
+  pointer-events: none;
+  height: 0;
+}
+
+/* Focus Mode — softly dim non-active blocks like Typora */
+.pl-focus-mode .ProseMirror > * {
+  opacity: 0.34;
+  transition: opacity 180ms ease;
+}
+
+.pl-focus-mode .ProseMirror > *.has-focus,
+.pl-focus-mode .ProseMirror > *:hover {
+  opacity: 1;
+}
+
+/* Typewriter Mode extra breathing space */
+.pl-typewriter-mode .pl-page-column {
+  padding-top: 28vh;
+  padding-bottom: 45vh;
+}
+
+/* Minimal Floating Formatting Bar for Markdown */
+.pl-md-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.pl-md-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pl-md-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.pl-md-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.pl-md-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Interactive Math & Mermaid Node Views inside TipTap */
+.pl-math-block,
+.pl-mermaid-block {
+  margin: 1.25em 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  overflow: hidden;
+  transition: border-color var(--transition-fast);
+}
+
+.pl-math-block:hover,
+.pl-mermaid-block:hover {
+  border-color: var(--border-strong);
+}
+
+.pl-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.pl-math-rendered {
+  padding: 18px 20px;
+  text-align: center;
+  overflow-x: auto;
+  cursor: pointer;
+}
+
+.pl-mermaid-rendered {
+  padding: 18px 20px;
+  display: flex;
+  justify-content: center;
+  overflow-x: auto;
+  cursor: pointer;
+}
+
+.pl-mermaid-rendered svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.pl-block-textarea {
+  width: 100%;
+  min-height: 92px;
+  border: none;
+  outline: none;
+  resize: vertical;
+  padding: 12px 14px;
+  background: var(--bg-code-block);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.55;
+  display: block;
+}
+
+.pl-math-inline {
+  display: inline-block;
+  padding: 0 3px;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.pl-math-inline:hover {
+  background: var(--accent-soft);
+}
+
+.pl-math-inline-input {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  padding: 1px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  outline: none;
+  min-width: 80px;
+}
+
+/* ==========================================================================
+   PDF Viewer
+   ========================================================================== */
+
+.pl-pdf-canvas-area {
+  flex: 1;
+  overflow: auto;
+  background: var(--bg-sidebar);
+  padding: 24px 20px 60px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+
+.pl-pdf-page-wrap {
+  background: #ffffff;
+  border-radius: 4px;
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  position: relative;
+}
+
+.pl-pdf-page-label {
+  position: absolute;
+  bottom: 8px;
+  right: 10px;
+  background: rgba(24, 25, 27, 0.68);
+  color: #ffffff;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+/* ==========================================================================
+   Spreadsheet Viewer (.xlsx / .csv)
+   ========================================================================== */
+
+.pl-sheet-scroll {
+  flex: 1;
+  overflow: auto;
+  background: var(--bg-canvas);
+}
+
+.pl-sheet-table {
+  border-collapse: collapse;
+  font-size: 13px;
+  min-width: 100%;
+}
+
+.pl-sheet-table th,
+.pl-sheet-table td {
+  border: 1px solid var(--border-subtle);
+  padding: 7px 12px;
+  white-space: nowrap;
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pl-sheet-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--bg-sidebar);
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.pl-sheet-table thead th:hover {
+  background: var(--bg-hover);
+}
+
+.pl-sheet-rownum {
+  background: var(--bg-sidebar) !important;
+  color: var(--text-muted);
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  width: 44px;
+  min-width: 44px;
+  user-select: none;
+}
+
+.pl-sheet-table tbody tr:hover td:not(.pl-sheet-rownum) {
+  background: var(--bg-hover);
+}
+
+.pl-sheet-cell-input {
+  width: 100%;
+  min-width: 90px;
+  border: 1.5px solid var(--accent);
+  border-radius: 3px;
+  padding: 3px 6px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  outline: none;
+  font-size: 13px;
+}
+
+.pl-sheet-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  background: var(--bg-sidebar);
+  border-top: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.pl-sheet-tab {
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pl-sheet-tab.is-active {
+  background: var(--bg-canvas);
+  border-color: var(--border-default);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   JSON / YAML Tree Viewer
+   ========================================================================== */
+
+.pl-tree-scroll {
+  flex: 1;
+  overflow: auto;
+  padding: 20px 26px 60px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.pl-tree-node {
+  padding-left: 18px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.pl-tree-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.pl-tree-row:hover {
+  background: var(--bg-hover);
+}
+
+.pl-tree-toggle {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0;
+  width: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pl-tree-key {
+  color: var(--hljs-title);
+  font-weight: 500;
+}
+
+.pl-tree-str {
+  color: var(--hljs-string);
+}
+
+.pl-tree-num {
+  color: var(--hljs-number);
+}
+
+.pl-tree-bool {
+  color: var(--hljs-keyword);
+  font-weight: 600;
+}
+
+.pl-tree-null {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.pl-tree-meta {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+/* ==========================================================================
+   CodeMirror Container & HTML Split View
+   ========================================================================== */
+
+.pl-cm-host {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.pl-cm-host .cm-editor {
+  height: 100%;
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.pl-cm-host .cm-scroller {
+  overflow: auto;
+  line-height: 1.65;
+  padding: 12px 0;
+}
+
+.pl-cm-host .cm-gutters {
+  background: var(--bg-canvas);
+  color: var(--text-faint);
+  border-right: 1px solid var(--border-subtle);
+  padding-right: 6px;
+}
+
+.pl-cm-host .cm-activeLine {
+  background: var(--bg-hover);
+}
+
+.pl-cm-host .cm-activeLineGutter {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.pl-cm-host .cm-cursor {
+  border-left-color: var(--accent);
+}
+
+.pl-cm-host .cm-selectionBackground {
+  background: var(--bg-selection) !important;
+}
+
+.pl-html-split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.pl-html-pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pl-html-pane + .pl-html-pane {
+  border-left: 1px solid var(--border-subtle);
+}
+
+.pl-html-iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #ffffff;
+}
+
+/* ==========================================================================
+   EPUB Reader
+   ========================================================================== */
+
+.pl-epub-meta {
+  padding-bottom: 20px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.pl-epub-book-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 4px;
+}
+
+.pl-epub-chapter-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 48px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Error / Notice Banner */
+.pl-banner {
+  margin: 16px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pl-banner.is-error {
+  border-color: var(--status-danger);
+  color: var(--status-danger);
+}

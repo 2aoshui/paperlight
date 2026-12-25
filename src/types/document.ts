@@ -1,0 +1,74 @@
+export type DocumentFormat =
+  | 'markdown'
+  | 'docx'
+  | 'pdf'
+  | 'spreadsheet'
+  | 'json'
+  | 'yaml'
+  | 'html'
+  | 'epub'
+  | 'code'
+  | 'text';
+
+export type ThemeId = 'paper' | 'github' | 'sepia' | 'night';
+
+export type FontFamilyMode = 'sans' | 'serif' | 'mono';
+
+export interface OutlineItem {
+  id: string;
+  level: number;
+  text: string;
+  /** Optional chapter index (for EPUB) or page number (for PDF) */
+  targetIndex?: number;
+}
+
+export interface DocumentStats {
+  label: string;
+  words?: number;
+  chars?: number;
+  lines?: number;
+  readingMinutes?: number;
+  pages?: number;
+  currentPage?: number;
+  rows?: number;
+  cols?: number;
+}
+
+export interface PaperlightDocument {
+  id: string;
+  name: string;
+  path?: string;
+  extension: string;
+  format: DocumentFormat;
+  /** Text content for text-based formats */
+  textContent?: string;
+  /** Binary content for docx / pdf / xlsx / epub */
+  binaryContent?: Uint8Array;
+  /** Whether the document has unsaved edits */
+  isDirty: boolean;
+  /** Whether this is a built-in sample document */
+  isSample?: boolean;
+  /** Last modified timestamp */
+  lastModified: number;
+  /** Optional browser FileSystemFileHandle for direct saving in supported browsers */
+  fileHandle?: FileSystemFileHandle;
+}
+
+export interface WorkspaceFileEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  extension?: string;
+  children?: WorkspaceFileEntry[];
+}
+
+export interface SampleFileDescriptor {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  format: DocumentFormat;
+  extension: string;
+  url?: string;
+  inlineText?: string;
+}

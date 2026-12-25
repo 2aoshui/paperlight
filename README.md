@@ -1,0 +1,76 @@
+# Paperlight 轻笺
+
+> **轻如纸笺，光洁通透。** 一款完全免费、开源、轻量化的类 Typora 全格式文档阅读与写作桌面软件。
+
+Paperlight 基于 **Tauri v2 (Rust) + React + TypeScript** 构建，无需付费订阅、无广告、100% 本地离线运行。既保留了 Typora 般安静纯粹的所见即所得 Markdown 写作体验，又内置了多种常见办公与技术文档的开箱即用阅读/编辑引擎。
+
+## 核心能力
+
+- **类 Typora Markdown 实时编辑（`.md` / `.markdown` / `.mdx`）**
+  - 所见即所得排版 + `Ctrl + /` 一键切换源码视图
+  - 原生支持 **KaTeX 数学公式**（行内 `$...$` 与块级 `$$...$$`，点击即编）
+  - 原生支持 **Mermaid 流程图**实时渲染与源码切换
+  - 支持 GFM 表格、待办清单、代码高亮、大纲导航、专注模式与打字机模式
+  - 支持导出独立 HTML 与打印/另存为 PDF
+- **Word & PDF 阅读（`.docx` / `.pdf`）**
+  - `.docx` 优雅排版阅读、自动提取标题大纲，并支持 **一键转为 Markdown 编辑**
+  - `.pdf` 离线高清渲染、页码跳转与自由缩放
+- **表格与结构化数据（`.xlsx` / `.xls` / `.csv` / `.tsv` / `.json` / `.yaml` / `.yml`）**
+  - Excel / CSV 支持多工作表切换、搜索筛选、列排序、**双击单元格直接编辑**，以及导出 `.xlsx` / `.csv` / Markdown 表格
+  - JSON / YAML 支持交互式折叠结构树、关键词过滤、实时语法校验、美化格式化与 JSON/YAML 互转
+- **纯文本、源代码、网页与电子书（`.txt` / `.html` / `.epub` / 常见编程语言）**
+  - CodeMirror 6 语法高亮编辑器（支持 `Ctrl + F` 查找替换与自动换行）
+  - HTML 支持预览 / 分屏 / 源码三种模式实时沙箱渲染
+  - EPUB 电子书阅读器，自动提取章节大纲并与纸感主题无缝同步
+- **四套精调纸感主题**：`素纸 Paper`、`明净 GitHub`、`古卷 Sepia`、`静夜 Night`，支持无衬线 / 衬线书卷 / 等宽字体与字号调节。
+
+## 常用快捷键
+
+| 快捷键 | 功能 |
+| --- | --- |
+| `Ctrl + K` / `⌘ + K` | 打开全局快捷命令面板 |
+| `Ctrl + /` / `⌘ + /` | 切换 Markdown 所见即所得 / 源码模式 |
+| `Ctrl + \` / `⌘ + \` | 展开 / 收起左侧边栏 |
+| `Ctrl + O` / `⌘ + O` | 打开本地文档（也支持直接拖拽文件到窗口） |
+| `Ctrl + S` / `⌘ + S` | 保存当前文档 |
+| `Ctrl + Shift + N` | 新建 Markdown 文档 |
+
+## 本地开发与打包
+
+### 环境要求
+
+- Node.js 20+
+- Rust 1.77+（仅构建 Tauri 桌面安装包时需要）
+
+### 1. 浏览器开发预览（无需 Rust）
+
+```bash
+npm install
+npm run dev
+```
+
+### 2. 运行桌面应用（Tauri 开发模式）
+
+```bash
+npm install
+npm run tauri dev
+```
+
+### 3. 打包本地桌面安装包
+
+```bash
+npm run tauri build
+```
+
+### 4. GitHub Actions 自动构建全平台安装包
+
+本仓库已内置 [`.github/workflows/release.yml`](.github/workflows/release.yml)。将代码推送到 GitHub 后，只需打一个版本标签即可自动为 **Windows / macOS (Apple Silicon & Intel) / Linux** 生成安装包草稿：
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+## 开源协议
+
+基于 [MIT License](LICENSE) 开源，永久免费使用与二次开发。

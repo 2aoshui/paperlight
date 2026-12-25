@@ -1,0 +1,80 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+2 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+3 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R] /Count 2 >>
+endobj
+4 0 obj
+<< /Length 1294 >>
+stream
+0.98 0.976 0.96 rg 0 0 595 842 re f
+0.72 0.36 0.23 rg 56 760 483 4 re f
+0.14 0.13 0.12 rg
+BT /F2 26 Tf 56 710 Td (Paperlight Quick Guide) Tj ET
+0.35 0.33 0.30 rg
+BT /F1 13 Tf 56 682 Td (Lightweight, Free, Open-Source Multi-Format Document Workspace) Tj ET
+0.14 0.13 0.12 rg
+BT /F2 15 Tf 56 632 Td (1. Built-in Offline PDF Reader) Tj ET
+BT /F1 11.5 Tf 56 608 Td (Paperlight renders PDF files directly on high-DPI canvas with zero external dependencies.) Tj ET
+BT /F1 11.5 Tf 56 590 Td (Use the top toolbar to zoom in/out or jump smoothly between pages via the Outline sidebar.) Tj ET
+BT /F2 15 Tf 56 544 Td (2. Supported Document Formats) Tj ET
+BT /F1 11.5 Tf 70 520 Td (- Markdown (.md / .mdx): Live WYSIWYG editing, KaTeX math, Mermaid diagrams) Tj ET
+BT /F1 11.5 Tf 70 500 Td (- Microsoft Word (.docx): Clean reading view + one-click Convert to Markdown) Tj ET
+BT /F1 11.5 Tf 70 480 Td (- Spreadsheets (.xlsx / .csv): Multi-sheet tabs, sorting, filtering, inline editing) Tj ET
+BT /F1 11.5 Tf 70 460 Td (- Structured Data (.json / .yaml): Collapsible interactive tree + source validator) Tj ET
+BT /F1 11.5 Tf 70 440 Td (- E-Books (.epub), HTML live preview, and 20+ programming languages) Tj ET
+0.55 0.52 0.47 rg
+BT /F1 10 Tf 56 56 Td (Paperlight v0.1.0  |  MIT License  |  Page 1 of 2) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R >> >> /Contents 4 0 R >>
+endobj
+6 0 obj
+<< /Length 1062 >>
+stream
+0.98 0.976 0.96 rg 0 0 595 842 re f
+0.72 0.36 0.23 rg 56 760 483 4 re f
+0.14 0.13 0.12 rg
+BT /F2 22 Tf 56 710 Td (Keyboard Shortcuts & Themes) Tj ET
+BT /F2 14 Tf 56 664 Td (Essential Shortcuts) Tj ET
+BT /F1 11.5 Tf 70 640 Td (Ctrl + K        Open Command Palette) Tj ET
+BT /F1 11.5 Tf 70 620 Td (Ctrl + /        Toggle Markdown WYSIWYG / Source Mode) Tj ET
+BT /F1 11.5 Tf 70 600 Td (Ctrl + \\        Toggle Sidebar (Files & Outline)) Tj ET
+BT /F1 11.5 Tf 70 580 Td (Ctrl + O        Open Local Document) Tj ET
+BT /F1 11.5 Tf 70 560 Td (Ctrl + S        Save Current Document) Tj ET
+BT /F2 14 Tf 56 512 Td (Editorial Themes) Tj ET
+BT /F1 11.5 Tf 70 488 Td (Paper  - Warm ivory paper with terracotta accents) Tj ET
+BT /F1 11.5 Tf 70 468 Td (GitHub - Crisp daylight clarity for technical docs) Tj ET
+BT /F1 11.5 Tf 70 448 Td (Sepia  - Gentle parchment tone for long-form reading) Tj ET
+BT /F1 11.5 Tf 70 428 Td (Night  - Calm warm charcoal for late-night writing) Tj ET
+0.55 0.52 0.47 rg
+BT /F1 10 Tf 56 56 Td (Paperlight v0.1.0  |  MIT License  |  Page 2 of 2) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R >> >> /Contents 6 0 R >>
+endobj
+8 0 obj
+<< /Type /Catalog /Pages 3 0 R >>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000079 00000 n 
+0000000154 00000 n 
+0000000217 00000 n 
+0000001563 00000 n 
+0000001699 00000 n 
+0000002813 00000 n 
+0000002949 00000 n 
+trailer
+<< /Size 9 /Root 8 0 R >>
+startxref
+2998
+%%EOF

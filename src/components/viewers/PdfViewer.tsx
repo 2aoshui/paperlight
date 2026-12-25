@@ -1,13 +1,13 @@
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
+import PdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?worker';
 import { useEffect, useRef, useState } from 'react';
 import type { DocumentStats, OutlineItem } from '../../types/document';
 
-// Bundle PDF.js worker locally for 100% offline usage
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.min.mjs',
-  import.meta.url
-).toString();
+// Bundle PDF.js worker natively through Vite for 100% offline usage in Web & Tauri
+if (!pdfjsLib.GlobalWorkerOptions.workerPort) {
+  pdfjsLib.GlobalWorkerOptions.workerPort = new PdfWorker();
+}
 
 interface PdfViewerProps {
   binary: Uint8Array;

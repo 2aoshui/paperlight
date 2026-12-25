@@ -1,7 +1,7 @@
 {
   "name": "paperlight",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Paperlight (轻笺) — Lightweight, free, open-source Typora-like multi-format document reader & editor",
   "license": "MIT",
   "type": "module",

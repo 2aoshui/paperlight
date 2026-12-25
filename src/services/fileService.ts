@@ -104,34 +104,18 @@ export async function openLocalFiles(): Promise<PaperlightDocument[]> {
  */
 export async function openLocalFolder(): Promise<{
   rootName: string;
+  rootPath: string;
   entries: WorkspaceFileEntry[];
 } | null> {
   if (isTauriRuntime()) {
-    const [{ open }, { readDir }] = await Promise.all([
-      import('@tauri-apps/plugin-dialog'),
-      import('@tauri-apps/plugin-fs'),
-    ]);
-
+    const { open } = await import('@tauri-apps/plugin-dialog');
     const dirPath = await open({
       directory: true,
       multiple: false,
       title: '打开文件夹 — Paperlight',
     });
     if (!dirPath || Array.isArray(dirPath)) return null;
-
-    const rootName = dirPath.split(/[\\/]/).pop() || dirPath;
-    const rawEntries = await readDir(dirPath);
-    const entries: WorkspaceFileEntry[] = rawEntries
-      .filter((e) => !e.name.startsWith('.'))
-      .map((e) => ({
-        name: e.name,
-        path: `${dirPath}/${e.name}`,
-        isDir: e.isDirectory,
-        extension: e.isDirectory ? undefined : getFileExtension(e.name),
-      }))
-      .sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
-
-    return { rootName, entries };
+    return readTauriDirByPath(dirPath);
   }
 
   return null;
@@ -202,12 +186,49 @@ export async function readBrowserFile(file: File): Promise<PaperlightDocument> {
   };
 }
 
+export async function readTauriDirByPath(dirPath: string): Promise<{
+  rootName: string;
+  rootPath: string;
+  entries: WorkspaceFileEntry[];
+}> {
+  const { readDir } = await import('@tauri-apps/plugin-fs');
+  const rootName = dirPath.split(/[\\/]/).pop() || dirPath;
+  const rawEntries = await readDir(dirPath);
+  const sep = dirPath.includes('\\') ? '\\' : '/';
+  const normalizedRoot = dirPath.replace(/[\\/]+$/, '');
+  const entries: WorkspaceFileEntry[] = rawEntries
+    .filter((e) => !e.name.startsWith('.'))
+    .map((e) => ({
+      name: e.name,
+      path: `${normalizedRoot}${sep}${e.name}`,
+      isDir: e.isDirectory,
+      extension: e.isDirectory ? undefined : getFileExtension(e.name),
+    }))
+    .sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
+
+  return { rootName, rootPath: dirPath, entries };
+}
+
+export async function renameLocalFile(oldPath: string, newName: string): Promise<string> {
+  const { rename } = await import('@tauri-apps/plugin-fs');
+  const cleanName = newName.trim().replace(/[\\/]/g, '');
+  if (!cleanName) throw new Error('文件名不能为空');
+  const sepIdx = Math.max(oldPath.lastIndexOf('/'), oldPath.lastIndexOf('\\'));
+  const dir = sepIdx >= 0 ? oldPath.slice(0, sepIdx + 1) : '';
+  const newPath = `${dir}${cleanName}`;
+  if (newPath !== oldPath) {
+    await rename(oldPath, newPath);
+  }
+  return newPath;
+}
+
 /**
  * Save text or binary file via Tauri FS or browser download fallback.
+ * Pass forceDialog: true for "Save As..." behavior.
  */
 export async function saveDocumentFile(
   doc: PaperlightDocument,
-  overrideContent?: { text?: string; binary?: Uint8Array; filename?: string }
+  overrideContent?: { text?: string; binary?: Uint8Array; filename?: string; forceDialog?: boolean }
 ): Promise<{ savedPath?: string; savedName: string }> {
   const filename = overrideContent?.filename || doc.name;
   const text = overrideContent?.text ?? doc.textContent;
@@ -219,11 +240,12 @@ export async function saveDocumentFile(
       import('@tauri-apps/plugin-fs'),
     ]);
 
-    let targetPath = !overrideContent?.filename ? doc.path : undefined;
+    let targetPath =
+      overrideContent?.forceDialog || overrideContent?.filename ? undefined : doc.path;
     if (!targetPath) {
       const picked = await save({
-        defaultPath: filename,
-        title: '保存文档 — Paperlight',
+        defaultPath: doc.path || filename,
+        title: overrideContent?.forceDialog ? '另存为 — Paperlight' : '保存文档 — Paperlight',
       });
       if (!picked) {
         throw new Error('CANCELLED');

@@ -5,8 +5,11 @@ import {
   ChevronRight,
   Code2,
   Command,
+  Copy,
+  CopyPlus,
   Download,
   FileCode2,
+  FileEdit,
   FilePlus2,
   FileSpreadsheet,
   FileText,
@@ -21,12 +24,17 @@ import {
   RefreshCw,
   Rows2,
   Save,
+  Settings,
   Type,
   Upload,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommandPalette, type PaletteAction } from './components/CommandPalette';
+import { ContextMenu, type ContextMenuItem } from './components/ContextMenu';
+import { NewFileModal } from './components/NewFileModal';
+import { RenameModal } from './components/RenameModal';
+import { SettingsModal } from './components/SettingsModal';
 import { UpdateModal } from './components/UpdateModal';
 import { ViewerErrorBoundary } from './components/ViewerErrorBoundary';
 import { DocxViewer } from './components/viewers/DocxViewer';
@@ -44,7 +52,9 @@ import {
   openLocalFiles,
   openLocalFolder,
   readBrowserFile,
+  readTauriDirByPath,
   readTauriFileByPath,
+  renameLocalFile,
   saveDocumentFile,
   triggerBlobDownload,
 } from './services/fileService';
@@ -64,8 +74,35 @@ import type {
   ThemeId,
   WorkspaceFileEntry,
 } from './types/document';
-import { getFormatBadge, isBinaryFormat } from './utils/formatDetector';
+import { createNewDocumentByType } from './utils/fileTemplates';
+import {
+  detectDocumentFormat,
+  getFileExtension,
+  getFormatBadge,
+  getFormatDisplayLabel,
+  isBinaryFormat,
+} from './utils/formatDetector';
 import { buildExportHtml, markdownToHtml } from './utils/markdownCodec';
+
+interface PersistedDocEntry {
+  kind: 'path' | 'sample' | 'memory';
+  id: string;
+  path?: string;
+  sampleId?: string;
+  name?: string;
+  extension?: string;
+  format?: DocumentFormat;
+  textContent?: string;
+  isDirty?: boolean;
+}
+
+interface PersistedSession {
+  docs: PersistedDocEntry[];
+  activeDocId: string | null;
+  folderPath?: string | null;
+}
+
+const SESSION_STORAGE_KEY = 'pl_session_v1';
 
 const THEMES: Array<{ id: ThemeId; name: string; swatch: string }> = [
   { id: 'paper', name: '素纸 Paper', swatch: '#faf9f5' },
@@ -124,6 +161,12 @@ export default function App() {
   const [tabLayout, setTabLayout] = useState<'scroll' | 'wrap'>(() =>
     localStorage.getItem('pl_tab_layout') === 'wrap' ? 'wrap' : 'scroll'
   );
+  const [restoreSession, setRestoreSession] = useState<boolean>(
+    () => localStorage.getItem('pl_restore_session') !== 'false'
+  );
+  const [showSamples, setShowSamples] = useState<boolean>(
+    () => localStorage.getItem('pl_show_samples') !== 'false'
+  );
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
@@ -133,7 +176,22 @@ export default function App() {
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [newFileModalOpen, setNewFileModalOpen] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<{
+    kind: 'doc' | 'folderEntry';
+    docId?: string;
+    path?: string;
+    currentName: string;
+  } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    open: boolean;
+    x: number;
+    y: number;
+    items: ContextMenuItem[];
+  }>({ open: false, x: 0, y: 0, items: [] });
+
   const [appVersion, setAppVersion] = useState(APP_VERSION);
   const [updateResult, setUpdateResult] = useState<AppUpdateCheckResult | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -150,22 +208,193 @@ export default function App() {
 
   // Tauri folder tree (optional)
   const [folderRoot, setFolderRoot] = useState<string | null>(null);
+  const [folderPath, setFolderPath] = useState<string | null>(null);
   const [folderEntries, setFolderEntries] = useState<WorkspaceFileEntry[]>([]);
 
   const dragCounterRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
   const tabsStripRef = useRef<HTMLDivElement>(null);
+  const [sessionReady, setSessionReady] = useState(false);
 
   const activeDoc = useMemo(
     () => docs.find((d) => d.id === activeDocId) || null,
     [docs, activeDocId]
   );
 
+  useEffect(() => {
+    if (!activeDoc) {
+      setStats({ label: '就绪' });
+      setOutline([]);
+      return;
+    }
+    setStats({ label: getFormatDisplayLabel(activeDoc.format, activeDoc.extension) });
+  }, [activeDoc?.id, activeDoc?.format, activeDoc?.extension]);
+
   const notify = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
+
+  // Prevent raw WebView2 browser context menu ("Reload / Inspect") on non-editable app chrome
+  useEffect(() => {
+    const onGlobalContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      const isEditableOrSelectable = target.closest(
+        'input, textarea, [contenteditable="true"], .ProseMirror, .cm-editor, .pl-prose'
+      );
+      if (!isEditableOrSelectable) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('contextmenu', onGlobalContextMenu);
+    return () => window.removeEventListener('contextmenu', onGlobalContextMenu);
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem('pl_restore_session', String(restoreSession));
+  }, [restoreSession]);
+
+  useEffect(() => {
+    localStorage.setItem('pl_show_samples', String(showSamples));
+  }, [showSamples]);
+
+  // Restore last opened session on startup/reload so files are never wiped
+  useEffect(() => {
+    if (!restoreSession) {
+      setSessionReady(true);
+      return;
+    }
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) {
+      setSessionReady(true);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const saved = JSON.parse(raw) as PersistedSession;
+        const restored: PaperlightDocument[] = [];
+        for (const entry of saved.docs || []) {
+          if (entry.kind === 'path' && entry.path && isTauri) {
+            try {
+              const doc = await readTauriFileByPath(entry.path);
+              restored.push(doc);
+            } catch {
+              // File moved or deleted on disk; skip gracefully
+            }
+          } else if (entry.kind === 'sample' && entry.sampleId) {
+            const sample = SAMPLE_FILES.find((s) => s.id === entry.sampleId);
+            if (sample) {
+              if (sample.inlineText !== undefined) {
+                restored.push({
+                  id: sample.id,
+                  name: sample.name,
+                  extension: sample.extension,
+                  format: sample.format,
+                  textContent: sample.inlineText,
+                  isDirty: false,
+                  isSample: true,
+                  lastModified: Date.now(),
+                });
+              } else if (sample.inlineBase64 !== undefined) {
+                restored.push({
+                  id: sample.id,
+                  name: sample.name,
+                  extension: sample.extension,
+                  format: sample.format,
+                  binaryContent: decodeBase64ToBytes(sample.inlineBase64),
+                  isDirty: false,
+                  isSample: true,
+                  lastModified: Date.now(),
+                });
+              }
+            }
+          } else if (entry.kind === 'memory' && entry.name && entry.textContent !== undefined) {
+            const ext = entry.extension || getFileExtension(entry.name);
+            restored.push({
+              id: entry.id,
+              name: entry.name,
+              extension: ext,
+              format: entry.format || detectDocumentFormat(entry.name),
+              textContent: entry.textContent,
+              isDirty: Boolean(entry.isDirty),
+              lastModified: Date.now(),
+            });
+          }
+        }
+
+        if (!cancelled && restored.length > 0) {
+          setDocs(restored);
+          const validActive =
+            saved.activeDocId && restored.some((d) => d.id === saved.activeDocId)
+              ? saved.activeDocId
+              : restored[0].id;
+          setActiveDocId(validActive);
+        }
+
+        if (!cancelled && saved.folderPath && isTauri) {
+          try {
+            const dirRes = await readTauriDirByPath(saved.folderPath);
+            if (!cancelled) {
+              setFolderRoot(dirRes.rootName);
+              setFolderPath(dirRes.rootPath);
+              setFolderEntries(dirRes.entries);
+            }
+          } catch {
+            // Folder removed; ignore
+          }
+        }
+      } catch {
+        // Corrupted session JSON; ignore
+      } finally {
+        if (!cancelled) {
+          setSessionReady(true);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isTauri, restoreSession]);
+
+  // Persist open session automatically whenever tabs or folder change (only after hydration completes)
+  useEffect(() => {
+    if (!sessionReady) return;
+    if (!restoreSession) {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+      return;
+    }
+    const entries: PersistedDocEntry[] = [];
+    for (const d of docs) {
+      if (d.path) {
+        entries.push({ kind: 'path', id: d.id, path: d.path, name: d.name });
+      } else if (d.isSample) {
+        entries.push({ kind: 'sample', id: d.id, sampleId: d.id });
+      } else if (d.textContent !== undefined && d.textContent.length <= 400_000) {
+        entries.push({
+          kind: 'memory',
+          id: d.id,
+          name: d.name,
+          extension: d.extension,
+          format: d.format,
+          textContent: d.textContent,
+          isDirty: d.isDirty,
+        });
+      }
+    }
+    const payload: PersistedSession = {
+      docs: entries,
+      activeDocId,
+      folderPath,
+    };
+    try {
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [docs, activeDocId, folderPath, restoreSession, sessionReady]);
 
   // Apply theme, font family, and font size to <html> + sync Tauri native window theme
   useEffect(() => {
@@ -337,20 +566,17 @@ export default function App() {
     setActiveDocId(incoming[incoming.length - 1].id);
   }, []);
 
-  const handleCreateNewMarkdown = useCallback(() => {
-    const count = docs.filter((d) => d.name.startsWith('未命名')).length + 1;
-    const newDoc: PaperlightDocument = {
-      id: `new:${Date.now()}`,
-      name: `未命名文档 ${count}.md`,
-      extension: 'md',
-      format: 'markdown',
-      textContent: `# 未命名文档 ${count}\n\n`,
-      isDirty: true,
-      lastModified: Date.now(),
-    };
-    openOrFocusDocs([newDoc]);
-    setSourceMode(false);
-  }, [docs, openOrFocusDocs]);
+  const handleCreateByType = useCallback(
+    (extOrFilename: string) => {
+      const newDoc = createNewDocumentByType(extOrFilename, docs);
+      openOrFocusDocs([newDoc]);
+      if (newDoc.format === 'markdown') {
+        setSourceMode(false);
+      }
+      notify(`已新建 ${newDoc.name}`);
+    },
+    [docs, openOrFocusDocs, notify]
+  );
 
   const handleOpenFiles = useCallback(async () => {
     try {
@@ -373,6 +599,7 @@ export default function App() {
       const res = await openLocalFolder();
       if (res) {
         setFolderRoot(res.rootName);
+        setFolderPath(res.rootPath);
         setFolderEntries(res.entries);
         setSidebarOpen(true);
         setSidebarTab('files');
@@ -381,6 +608,18 @@ export default function App() {
       notify(err instanceof Error ? err.message : '打开文件夹失败');
     }
   }, [notify]);
+
+  const handleRefreshFolder = useCallback(async () => {
+    if (!folderPath || !isTauri) return;
+    try {
+      const res = await readTauriDirByPath(folderPath);
+      setFolderRoot(res.rootName);
+      setFolderEntries(res.entries);
+      notify('已刷新目录文件列表');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '刷新目录失败');
+    }
+  }, [folderPath, isTauri, notify]);
 
   const handleOpenSample = useCallback(
     async (sample: SampleFileDescriptor) => {
@@ -463,35 +702,182 @@ export default function App() {
     [docs, openOrFocusDocs, notify]
   );
 
+  const handleSaveDoc = useCallback(
+    async (targetDoc: PaperlightDocument, forceDialog = false) => {
+      if (targetDoc.textContent === undefined && targetDoc.binaryContent === undefined) return;
+      try {
+        const res = await saveDocumentFile(targetDoc, { forceDialog });
+        const nextExt = getFileExtension(res.savedName);
+        const nextFormat = detectDocumentFormat(res.savedName);
+        setDocs((prev) =>
+          prev.map((d) =>
+            d.id === targetDoc.id
+              ? {
+                  ...d,
+                  name: res.savedName,
+                  path: res.savedPath || d.path,
+                  extension: nextExt,
+                  format: nextFormat,
+                  isSample: false,
+                  isDirty: false,
+                }
+              : d
+          )
+        );
+        notify(forceDialog ? `已另存为 ${res.savedName}` : `已保存 ${res.savedName}`);
+      } catch (err) {
+        if (err instanceof Error && err.message === 'CANCELLED') return;
+        notify(err instanceof Error ? err.message : '保存失败');
+      }
+    },
+    [notify]
+  );
+
   const handleSaveCurrent = useCallback(async () => {
     if (!activeDoc) return;
-    if (activeDoc.textContent === undefined && activeDoc.binaryContent === undefined) return;
-    try {
-      const res = await saveDocumentFile(activeDoc);
-      setDocs((prev) =>
-        prev.map((d) =>
-          d.id === activeDoc.id
-            ? { ...d, name: res.savedName, path: res.savedPath || d.path, isDirty: false }
-            : d
-        )
-      );
-      notify(`已保存 ${res.savedName}`);
-    } catch (err) {
-      if (err instanceof Error && err.message === 'CANCELLED') return;
-      notify(err instanceof Error ? err.message : '保存失败');
-    }
-  }, [activeDoc, notify]);
+    await handleSaveDoc(activeDoc, false);
+  }, [activeDoc, handleSaveDoc]);
 
-  const handleExportHtml = useCallback(() => {
-    if (!activeDoc || activeDoc.format !== 'markdown') return;
-    const htmlBody = markdownToHtml(activeDoc.textContent || '');
-    const full = buildExportHtml(activeDoc.name, htmlBody);
-    triggerBlobDownload(
-      new Blob([full], { type: 'text/html;charset=utf-8' }),
-      activeDoc.name.replace(/\.[^.]+$/, '') + '.html'
+  const handleDuplicateDoc = useCallback(
+    (doc: PaperlightDocument) => {
+      const dotIdx = doc.name.lastIndexOf('.');
+      const stem = dotIdx > 0 ? doc.name.slice(0, dotIdx) : doc.name;
+      const suffix = dotIdx > 0 ? doc.name.slice(dotIdx) : '';
+      const copyName = `${stem} (副本)${suffix}`;
+      const cloned: PaperlightDocument = {
+        ...doc,
+        id: `copy:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`,
+        name: copyName,
+        path: undefined,
+        isSample: false,
+        isDirty: true,
+        binaryContent: doc.binaryContent ? new Uint8Array(doc.binaryContent) : undefined,
+        lastModified: Date.now(),
+      };
+      openOrFocusDocs([cloned]);
+      notify(`已创建副本 ${copyName}`);
+    },
+    [openOrFocusDocs, notify]
+  );
+
+  const handleReloadDocFromDisk = useCallback(
+    async (doc: PaperlightDocument) => {
+      if (!doc.path || !isTauri) {
+        notify('仅磁盘本地文件支持重新加载');
+        return;
+      }
+      try {
+        const fresh = await readTauriFileByPath(doc.path);
+        setDocs((prev) =>
+          prev.map((d) => (d.id === doc.id ? { ...fresh, id: doc.id } : d))
+        );
+        notify(`已从磁盘重新加载 ${doc.name}`);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : '重新加载失败');
+      }
+    },
+    [isTauri, notify]
+  );
+
+  const handleReloadAllDiskDocs = useCallback(async () => {
+    if (!isTauri) {
+      notify('浏览器模式下无需重新加载磁盘文件');
+      return;
+    }
+    let count = 0;
+    const updated = await Promise.all(
+      docs.map(async (d) => {
+        if (!d.path) return d;
+        try {
+          const fresh = await readTauriFileByPath(d.path);
+          count += 1;
+          return { ...fresh, id: d.id };
+        } catch {
+          return d;
+        }
+      })
     );
-    notify('已导出独立 HTML 文件');
-  }, [activeDoc, notify]);
+    setDocs(updated);
+    if (folderPath) {
+      await handleRefreshFolder();
+    }
+    notify(count > 0 ? `已从磁盘刷新 ${count} 个本地文件` : '当前没有需要刷新的磁盘文件');
+  }, [docs, folderPath, handleRefreshFolder, isTauri, notify]);
+
+  const handleRenameConfirm = useCallback(
+    async (nextName: string) => {
+      if (!renameTarget) return;
+      const target = renameTarget;
+      setRenameTarget(null);
+      if (nextName === target.currentName) return;
+
+      try {
+        if (target.kind === 'folderEntry' && target.path && isTauri) {
+          const newPath = await renameLocalFile(target.path, nextName);
+          const nextExt = getFileExtension(nextName);
+          const nextFormat = detectDocumentFormat(nextName);
+          setDocs((prev) =>
+            prev.map((d) =>
+              d.path === target.path
+                ? { ...d, name: nextName, path: newPath, extension: nextExt, format: nextFormat }
+                : d
+            )
+          );
+          await handleRefreshFolder();
+          notify(`已重命名为 ${nextName}`);
+          return;
+        }
+
+        if (target.kind === 'doc' && target.docId) {
+          const existing = docs.find((d) => d.id === target.docId);
+          if (!existing) return;
+          let updatedPath = existing.path;
+          if (existing.path && isTauri) {
+            updatedPath = await renameLocalFile(existing.path, nextName);
+          }
+          const nextExt = getFileExtension(nextName);
+          const nextFormat = detectDocumentFormat(nextName);
+          setDocs((prev) =>
+            prev.map((d) =>
+              d.id === existing.id
+                ? {
+                    ...d,
+                    name: nextName,
+                    path: updatedPath,
+                    extension: nextExt,
+                    format: nextFormat,
+                    isSample: false,
+                    isDirty: updatedPath ? d.isDirty : true,
+                  }
+                : d
+            )
+          );
+          if (existing.path && folderPath) {
+            await handleRefreshFolder();
+          }
+          notify(`已重命名为 ${nextName}`);
+        }
+      } catch (err) {
+        notify(err instanceof Error ? err.message : '重命名失败');
+      }
+    },
+    [renameTarget, docs, isTauri, folderPath, handleRefreshFolder, notify]
+  );
+
+  const handleExportHtml = useCallback(
+    (targetDoc?: PaperlightDocument) => {
+      const doc = targetDoc || activeDoc;
+      if (!doc || doc.format !== 'markdown') return;
+      const htmlBody = markdownToHtml(doc.textContent || '');
+      const full = buildExportHtml(doc.name, htmlBody);
+      triggerBlobDownload(
+        new Blob([full], { type: 'text/html;charset=utf-8' }),
+        doc.name.replace(/\.[^.]+$/, '') + '.html'
+      );
+      notify('已导出独立 HTML 文件');
+    },
+    [activeDoc, notify]
+  );
 
   const handleCloseDoc = useCallback(
     (id: string) => {
@@ -506,6 +892,214 @@ export default function App() {
       });
     },
     [activeDocId]
+  );
+
+  const handleCloseOthers = useCallback((keepId: string) => {
+    setDocs((prev) => prev.filter((d) => d.id === keepId));
+    setActiveDocId(keepId);
+  }, []);
+
+  const handleCloseAll = useCallback(() => {
+    setDocs([]);
+    setActiveDocId(null);
+  }, []);
+
+  const openDocContextMenu = useCallback(
+    (e: React.MouseEvent, doc: PaperlightDocument) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const items: ContextMenuItem[] = [
+        {
+          id: 'ctx-rename',
+          label: '重命名…',
+          icon: <FileEdit size={14} />,
+          onClick: () =>
+            setRenameTarget({
+              kind: 'doc',
+              docId: doc.id,
+              path: doc.path,
+              currentName: doc.name,
+            }),
+        },
+        {
+          id: 'ctx-save',
+          label: '保存',
+          shortcut: 'Ctrl+S',
+          icon: <Save size={14} />,
+          disabled: doc.textContent === undefined && doc.binaryContent === undefined,
+          onClick: () => handleSaveDoc(doc, false),
+        },
+        {
+          id: 'ctx-save-as',
+          label: '另存为…',
+          icon: <Download size={14} />,
+          disabled: doc.textContent === undefined && doc.binaryContent === undefined,
+          onClick: () => handleSaveDoc(doc, true),
+        },
+        {
+          id: 'ctx-duplicate',
+          label: '创建副本',
+          icon: <CopyPlus size={14} />,
+          onClick: () => handleDuplicateDoc(doc),
+        },
+        {
+          id: 'ctx-copy-path',
+          label: doc.path ? '复制文件路径' : '复制文件名',
+          icon: <Copy size={14} />,
+          onClick: () => {
+            navigator.clipboard?.writeText(doc.path || doc.name);
+            notify(doc.path ? '已复制文件路径' : '已复制文件名');
+          },
+        },
+      ];
+
+      if (doc.path && isTauri) {
+        items.push({
+          id: 'ctx-reload',
+          label: '从磁盘重新加载',
+          icon: <RefreshCw size={14} />,
+          onClick: () => handleReloadDocFromDisk(doc),
+        });
+      }
+
+      if (doc.format === 'markdown') {
+        items.push({
+          id: 'ctx-export-html',
+          label: '导出为独立 HTML',
+          icon: <FileCode2 size={14} />,
+          onClick: () => handleExportHtml(doc),
+        });
+      }
+
+      items.push(
+        { id: 'ctx-div-1', divider: true },
+        {
+          id: 'ctx-close',
+          label: '关闭此文档',
+          icon: <X size={14} />,
+          onClick: () => handleCloseDoc(doc.id),
+        },
+        {
+          id: 'ctx-close-others',
+          label: '关闭其他文档',
+          disabled: docs.length <= 1,
+          onClick: () => handleCloseOthers(doc.id),
+        },
+        {
+          id: 'ctx-close-all',
+          label: '关闭全部文档',
+          danger: true,
+          onClick: handleCloseAll,
+        }
+      );
+
+      setContextMenu({ open: true, x: e.clientX, y: e.clientY, items });
+    },
+    [
+      docs.length,
+      handleCloseAll,
+      handleCloseDoc,
+      handleCloseOthers,
+      handleDuplicateDoc,
+      handleExportHtml,
+      handleReloadDocFromDisk,
+      handleSaveDoc,
+      isTauri,
+      notify,
+    ]
+  );
+
+  const openFolderEntryContextMenu = useCallback(
+    (e: React.MouseEvent, entry: WorkspaceFileEntry) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const items: ContextMenuItem[] = [
+        {
+          id: 'fctx-open',
+          label: '打开文档',
+          icon: <FolderOpen size={14} />,
+          disabled: entry.isDir,
+          onClick: async () => {
+            try {
+              const loaded = await readTauriFileByPath(entry.path);
+              openOrFocusDocs([loaded]);
+            } catch (err) {
+              notify(err instanceof Error ? err.message : '读取文件失败');
+            }
+          },
+        },
+        {
+          id: 'fctx-rename',
+          label: '重命名…',
+          icon: <FileEdit size={14} />,
+          onClick: () =>
+            setRenameTarget({
+              kind: 'folderEntry',
+              path: entry.path,
+              currentName: entry.name,
+            }),
+        },
+        {
+          id: 'fctx-copy',
+          label: '复制完整路径',
+          icon: <Copy size={14} />,
+          onClick: () => {
+            navigator.clipboard?.writeText(entry.path);
+            notify('已复制文件路径');
+          },
+        },
+        { id: 'fctx-div', divider: true },
+        {
+          id: 'fctx-refresh',
+          label: '刷新目录列表',
+          icon: <RefreshCw size={14} />,
+          onClick: handleRefreshFolder,
+        },
+      ];
+      setContextMenu({ open: true, x: e.clientX, y: e.clientY, items });
+    },
+    [handleRefreshFolder, notify, openOrFocusDocs]
+  );
+
+  const openSidebarContextMenu = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      const items: ContextMenuItem[] = [
+        {
+          id: 'sctx-new',
+          label: '新建文档（选择类型）…',
+          icon: <FilePlus2 size={14} />,
+          onClick: () => setNewFileModalOpen(true),
+        },
+        {
+          id: 'sctx-open',
+          label: '打开本地文件…',
+          shortcut: 'Ctrl+O',
+          icon: <FolderOpen size={14} />,
+          onClick: handleOpenFiles,
+        },
+        ...(isTauri
+          ? [
+              {
+                id: 'sctx-reload-disk',
+                label: '刷新全部本地磁盘文档',
+                icon: <RefreshCw size={14} />,
+                onClick: handleReloadAllDiskDocs,
+              } as ContextMenuItem,
+            ]
+          : []),
+        { id: 'sctx-div', divider: true },
+        {
+          id: 'sctx-settings',
+          label: '偏好设置…',
+          shortcut: 'Ctrl+,',
+          icon: <Settings size={14} />,
+          onClick: () => setSettingsOpen(true),
+        },
+      ];
+      setContextMenu({ open: true, x: e.clientX, y: e.clientY, items });
+    },
+    [handleOpenFiles, handleReloadAllDiskDocs, isTauri]
   );
 
   const handleUpdateText = useCallback((docId: string, nextText: string) => {
@@ -542,7 +1136,7 @@ export default function App() {
     [openOrFocusDocs, notify]
   );
 
-  // Global keyboard shortcuts (Typora muscle memory)
+  // Global keyboard shortcuts (Typora / VS Code muscle memory)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -551,6 +1145,9 @@ export default function App() {
       if (e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((v) => !v);
+      } else if (e.key === ',') {
+        e.preventDefault();
+        setSettingsOpen((v) => !v);
       } else if (e.key.toLowerCase() === 's') {
         e.preventDefault();
         handleSaveCurrent();
@@ -559,7 +1156,7 @@ export default function App() {
         handleOpenFiles();
       } else if (e.key.toLowerCase() === 'n' && e.shiftKey) {
         e.preventDefault();
-        handleCreateNewMarkdown();
+        setNewFileModalOpen(true);
       } else if (e.key === '/') {
         e.preventDefault();
         setSourceMode((v) => !v);
@@ -570,7 +1167,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSaveCurrent, handleOpenFiles, handleCreateNewMarkdown]);
+  }, [handleSaveCurrent, handleOpenFiles]);
 
   // Global drag & drop support
   const onDragEnter = (e: React.DragEvent) => {
@@ -608,9 +1205,9 @@ export default function App() {
       {
         id: 'act-new',
         category: '文档',
-        label: '新建 Markdown 文档',
+        label: '新建文档（选择文件类型：MD / XLSX / CSV / JSON / 代码等）',
         shortcut: 'Ctrl+Shift+N',
-        run: handleCreateNewMarkdown,
+        run: () => setNewFileModalOpen(true),
       },
       {
         id: 'act-open',
@@ -625,6 +1222,13 @@ export default function App() {
         label: '保存当前文档',
         shortcut: 'Ctrl+S',
         run: handleSaveCurrent,
+      },
+      {
+        id: 'act-settings',
+        category: '系统',
+        label: '打开偏好设置',
+        shortcut: 'Ctrl+,',
+        run: () => setSettingsOpen(true),
       },
       {
         id: 'act-source',
@@ -679,7 +1283,6 @@ export default function App() {
     ];
     return base;
   }, [
-    handleCreateNewMarkdown,
     handleOpenFiles,
     handleSaveCurrent,
     handleOpenSample,
@@ -703,6 +1306,7 @@ export default function App() {
         aria-selected={isActive}
         className={`pl-tab ${isActive ? 'is-active' : ''}`}
         onClick={() => setActiveDocId(doc.id)}
+        onContextMenu={(e) => openDocContextMenu(e, doc)}
         onAuxClick={(e) => {
           if (e.button === 1) {
             e.preventDefault();
@@ -760,6 +1364,16 @@ export default function App() {
 
             <button
               type="button"
+              className={`pl-icon-btn ${settingsOpen ? 'is-active' : ''}`}
+              onClick={() => setSettingsOpen(true)}
+              title="偏好设置 (Ctrl+,)"
+              aria-label="偏好设置"
+            >
+              <Settings size={15} />
+            </button>
+
+            <button
+              type="button"
               className="pl-logo-btn"
               onClick={() => setActiveDocId(null)}
               title="返回欢迎主页"
@@ -798,8 +1412,9 @@ export default function App() {
                 <button
                   type="button"
                   className="pl-icon-btn"
-                  onClick={handleCreateNewMarkdown}
-                  title="新建 Markdown 文档"
+                  onClick={() => setNewFileModalOpen(true)}
+                  title="新建文档（选择文件类型，Ctrl+Shift+N）"
+                  aria-label="新建文档"
                 >
                   <FilePlus2 size={15} />
                 </button>
@@ -893,10 +1508,21 @@ export default function App() {
                           handleSaveCurrent();
                         }}
                       >
-                        <span>保存原格式 ({activeDoc.extension.toUpperCase()})</span>
+                        <span>保存 ({activeDoc.extension.toUpperCase()})</span>
                         <Save size={13} />
                       </button>
                     )}
+                    <button
+                      type="button"
+                      className="pl-popover-item"
+                      onClick={() => {
+                        setExportOpen(false);
+                        handleSaveDoc(activeDoc, true);
+                      }}
+                    >
+                      <span>另存为…</span>
+                      <Download size={13} />
+                    </button>
                     {activeDoc.format === 'markdown' && (
                       <button
                         type="button"
@@ -1057,6 +1683,20 @@ export default function App() {
                     className="pl-popover-item"
                     onClick={() => {
                       setAppearanceOpen(false);
+                      setSettingsOpen(true);
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                      <Settings size={14} />
+                      更多偏好设置…
+                    </span>
+                    <span className="pl-kbd">Ctrl+,</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="pl-popover-item"
+                    onClick={() => {
+                      setAppearanceOpen(false);
                       setUpdateModalOpen(true);
                     }}
                   >
@@ -1137,8 +1777,9 @@ export default function App() {
             <button
               type="button"
               className="pl-icon-btn"
-              onClick={handleCreateNewMarkdown}
-              title="新建 Markdown 文档"
+              onClick={() => setNewFileModalOpen(true)}
+              title="新建文档（选择文件类型，Ctrl+Shift+N）"
+              aria-label="新建文档"
             >
               <FilePlus2 size={15} />
             </button>
@@ -1169,7 +1810,7 @@ export default function App() {
             </button>
           </div>
 
-          <div className="pl-sidebar-body">
+          <div className="pl-sidebar-body" onContextMenu={openSidebarContextMenu}>
             {sidebarTab === 'files' ? (
               <>
                 {/* Opened Folder (Tauri desktop) */}
@@ -1177,6 +1818,14 @@ export default function App() {
                   <>
                     <div className="pl-sidebar-section-header">
                       <span>{folderRoot}</span>
+                      <button
+                        type="button"
+                        className="pl-sidebar-section-action"
+                        onClick={handleRefreshFolder}
+                        title="刷新目录"
+                      >
+                        <RefreshCw size={11} />
+                      </button>
                     </div>
                     <div className="pl-file-list">
                       {folderEntries.map((entry) => (
@@ -1184,6 +1833,7 @@ export default function App() {
                           key={entry.path}
                           type="button"
                           className="pl-file-item"
+                          onContextMenu={(e) => openFolderEntryContextMenu(e, entry)}
                           onClick={async () => {
                             if (entry.isDir) return;
                             try {
@@ -1203,60 +1853,78 @@ export default function App() {
                 )}
 
                 {/* Currently Opened Tabs */}
-                {docs.length > 0 && (
+                <div className="pl-sidebar-section-header">
+                  <span>已打开 ({docs.length})</span>
+                  <button
+                    type="button"
+                    className="pl-sidebar-section-action"
+                    onClick={() => setNewFileModalOpen(true)}
+                    title="新建指定类型文档 (Ctrl+Shift+N)"
+                  >
+                    + 新建类型
+                  </button>
+                </div>
+                {docs.length > 0 ? (
+                  <div className="pl-file-list">
+                    {docs.map((doc) => (
+                      <button
+                        key={doc.id}
+                        type="button"
+                        className={`pl-file-item ${doc.id === activeDocId ? 'is-active' : ''}`}
+                        onClick={() => setActiveDocId(doc.id)}
+                        onContextMenu={(e) => openDocContextMenu(e, doc)}
+                        title="左键切换，右键可重命名 / 另存为 / 副本 / 关闭"
+                      >
+                        <FormatIcon format={doc.format} />
+                        <div className="pl-file-item-text">
+                          <span className="pl-file-item-name">
+                            {doc.name}
+                            {doc.isDirty ? ' ·' : ''}
+                          </span>
+                        </div>
+                        <span className="pl-file-ext">
+                          {getFormatBadge(doc.format, doc.extension)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      padding: '8px 10px 14px',
+                      fontSize: 12,
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    暂无打开的文档，点击上方「+ 新建类型」或拖入文件。
+                  </div>
+                )}
+
+                {/* Multi-Format Sample Library (can be hidden in Settings) */}
+                {showSamples && (
                   <>
                     <div className="pl-sidebar-section-header">
-                      <span>已打开 ({docs.length})</span>
-                      <button
-                        type="button"
-                        className="pl-sidebar-section-action"
-                        onClick={handleCreateNewMarkdown}
-                      >
-                        + 新建
-                      </button>
+                      <span>多格式示例库</span>
                     </div>
                     <div className="pl-file-list">
-                      {docs.map((doc) => (
+                      {SAMPLE_FILES.map((sample) => (
                         <button
-                          key={doc.id}
+                          key={sample.id}
                           type="button"
-                          className={`pl-file-item ${doc.id === activeDocId ? 'is-active' : ''}`}
-                          onClick={() => setActiveDocId(doc.id)}
+                          className={`pl-file-item ${activeDocId === sample.id ? 'is-active' : ''}`}
+                          onClick={() => handleOpenSample(sample)}
                         >
-                          <FormatIcon format={doc.format} />
+                          <FormatIcon format={sample.format} />
                           <div className="pl-file-item-text">
-                            <span className="pl-file-item-name">{doc.name}</span>
+                            <span className="pl-file-item-name">{sample.name}</span>
+                            <span className="pl-file-item-meta">{sample.description}</span>
                           </div>
-                          <span className="pl-file-ext">
-                            {getFormatBadge(doc.format, doc.extension)}
-                          </span>
+                          <span className="pl-file-ext">{sample.category}</span>
                         </button>
                       ))}
                     </div>
                   </>
                 )}
-
-                {/* Multi-Format Sample Library */}
-                <div className="pl-sidebar-section-header">
-                  <span>多格式示例库</span>
-                </div>
-                <div className="pl-file-list">
-                  {SAMPLE_FILES.map((sample) => (
-                    <button
-                      key={sample.id}
-                      type="button"
-                      className={`pl-file-item ${activeDocId === sample.id ? 'is-active' : ''}`}
-                      onClick={() => handleOpenSample(sample)}
-                    >
-                      <FormatIcon format={sample.format} />
-                      <div className="pl-file-item-text">
-                        <span className="pl-file-item-name">{sample.name}</span>
-                        <span className="pl-file-item-meta">{sample.description}</span>
-                      </div>
-                      <span className="pl-file-ext">{sample.category}</span>
-                    </button>
-                  ))}
-                </div>
               </>
             ) : (
               <>
@@ -1287,11 +1955,20 @@ export default function App() {
           </div>
 
           <div className="pl-sidebar-footer">
+            <button
+              type="button"
+              className="pl-sidebar-primary-btn"
+              onClick={() => setNewFileModalOpen(true)}
+              title="新建文档（选择文件类型）"
+            >
+              <FilePlus2 size={13} />
+              新建
+            </button>
             <button type="button" className="pl-sidebar-primary-btn" onClick={handleOpenFiles}>
               <Upload size={13} />
-              打开文档
+              打开
             </button>
-            {isTauriRuntime() && (
+            {isTauri && (
               <button type="button" className="pl-sidebar-primary-btn" onClick={handleOpenFolder}>
                 <FolderOpen size={13} />
                 目录
@@ -1322,10 +1999,10 @@ export default function App() {
                   <button
                     type="button"
                     className="pl-action-btn is-primary"
-                    onClick={handleCreateNewMarkdown}
+                    onClick={() => setNewFileModalOpen(true)}
                   >
                     <FilePlus2 size={15} />
-                    新建 Markdown
+                    新建文档（选择类型）
                   </button>
                   <button type="button" className="pl-action-btn" onClick={handleOpenFiles}>
                     <FolderOpen size={15} />
@@ -1334,10 +2011,10 @@ export default function App() {
                   <button
                     type="button"
                     className="pl-action-btn"
-                    onClick={() => setPaletteOpen(true)}
+                    onClick={() => setSettingsOpen(true)}
                   >
-                    <Command size={15} />
-                    快捷命令 (Ctrl+K)
+                    <Settings size={15} />
+                    偏好设置
                   </button>
                 </div>
 
@@ -1528,12 +2205,62 @@ export default function App() {
         onClose={() => setPaletteOpen(false)}
       />
 
+      {/* New File Type Picker Modal */}
+      <NewFileModal
+        open={newFileModalOpen}
+        onClose={() => setNewFileModalOpen(false)}
+        onCreate={handleCreateByType}
+      />
+
+      {/* Rename Document Modal */}
+      <RenameModal
+        open={Boolean(renameTarget)}
+        currentName={renameTarget?.currentName || ''}
+        isDiskFile={Boolean(renameTarget?.path && isTauri)}
+        onCancel={() => setRenameTarget(null)}
+        onConfirm={handleRenameConfirm}
+      />
+
+      {/* Full Preferences Settings Modal */}
+      <SettingsModal
+        open={settingsOpen}
+        theme={theme}
+        fontMode={fontMode}
+        fontSize={fontSize}
+        focusMode={focusMode}
+        typewriterMode={typewriterMode}
+        tabLayout={tabLayout}
+        restoreSession={restoreSession}
+        showSamples={showSamples}
+        appVersion={appVersion}
+        updateResult={updateResult}
+        onClose={() => setSettingsOpen(false)}
+        onThemeChange={setTheme}
+        onFontModeChange={setFontMode}
+        onFontSizeChange={setFontSize}
+        onFocusModeToggle={() => setFocusMode((v) => !v)}
+        onTypewriterModeToggle={() => setTypewriterMode((v) => !v)}
+        onTabLayoutChange={setTabLayout}
+        onRestoreSessionToggle={() => setRestoreSession((v) => !v)}
+        onShowSamplesToggle={() => setShowSamples((v) => !v)}
+        onOpenUpdateModal={() => setUpdateModalOpen(true)}
+      />
+
       {/* Software Update Modal */}
       <UpdateModal
         open={updateModalOpen}
         initialResult={updateResult}
         onClose={() => setUpdateModalOpen(false)}
         onResultUpdate={setUpdateResult}
+      />
+
+      {/* Desktop File Context Menu */}
+      <ContextMenu
+        open={contextMenu.open}
+        x={contextMenu.x}
+        y={contextMenu.y}
+        items={contextMenu.items}
+        onClose={() => setContextMenu((prev) => ({ ...prev, open: false }))}
       />
 
       {/* Toast Notification */}

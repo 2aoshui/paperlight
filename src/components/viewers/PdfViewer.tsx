@@ -1,13 +1,11 @@
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
-import PdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?worker';
+import * as pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs';
 import { useEffect, useRef, useState } from 'react';
 import type { DocumentStats, OutlineItem } from '../../types/document';
 
-// Bundle PDF.js worker natively through Vite for 100% offline usage in Web & Tauri
-if (!pdfjsLib.GlobalWorkerOptions.workerPort) {
-  pdfjsLib.GlobalWorkerOptions.workerPort = new PdfWorker();
-}
+// Register PDF.js worker handler in-memory for 100% offline reliability across Web & Tauri
+(globalThis as unknown as { pdfjsWorker?: unknown }).pdfjsWorker = pdfjsWorker;
 
 interface PdfViewerProps {
   binary: Uint8Array;
@@ -81,42 +79,47 @@ export function PdfViewer({
     setLoading(true);
     setError('');
 
-    // Clone bytes because PDF.js transfers the underlying ArrayBuffer to the worker
-    const dataCopy = new Uint8Array(binary);
-    const loadingTask = pdfjsLib.getDocument({ data: dataCopy });
+    let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
+    try {
+      const dataCopy = new Uint8Array(binary);
+      loadingTask = pdfjsLib.getDocument({ data: dataCopy });
 
-    loadingTask.promise
-      .then((doc) => {
-        if (cancelled) {
-          return;
-        }
-        setPdfDoc(doc);
-        setNumPages(doc.numPages);
-        setCurrentPage(1);
-        setLoading(false);
+      loadingTask.promise
+        .then((doc) => {
+          if (cancelled) return;
+          setPdfDoc(doc);
+          setNumPages(doc.numPages);
+          setCurrentPage(1);
+          setLoading(false);
 
-        const outline: OutlineItem[] = Array.from({ length: doc.numPages }, (_, idx) => ({
-          id: `pl-pdf-page-${idx + 1}`,
-          level: 1,
-          text: `第 ${idx + 1} 页`,
-          targetIndex: idx + 1,
-        }));
-        onOutlineChange(outline);
-        onStatsChange({
-          label: 'PDF 文档',
-          pages: doc.numPages,
-          currentPage: 1,
+          const outline: OutlineItem[] = Array.from({ length: doc.numPages }, (_, idx) => ({
+            id: `pl-pdf-page-${idx + 1}`,
+            level: 1,
+            text: `第 ${idx + 1} 页`,
+            targetIndex: idx + 1,
+          }));
+          onOutlineChange(outline);
+          onStatsChange({
+            label: 'PDF 文档',
+            pages: doc.numPages,
+            currentPage: 1,
+          });
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setError(err instanceof Error ? err.message : 'PDF 加载失败');
+          onStatsChange({ label: 'PDF 文档' });
+          setLoading(false);
         });
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'PDF 加载失败');
-        setLoading(false);
-      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'PDF 初始化失败');
+      onStatsChange({ label: 'PDF 文档' });
+      setLoading(false);
+    }
 
     return () => {
       cancelled = true;
-      loadingTask.destroy();
+      loadingTask?.destroy().catch(() => {});
     };
   }, [binary, onOutlineChange, onStatsChange]);
 

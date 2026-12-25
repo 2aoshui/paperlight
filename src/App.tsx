@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommandPalette, type PaletteAction } from './components/CommandPalette';
+import { ViewerErrorBoundary } from './components/ViewerErrorBoundary';
 import { DocxViewer } from './components/viewers/DocxViewer';
 import { EpubViewer } from './components/viewers/EpubViewer';
 import { HtmlViewer } from './components/viewers/HtmlViewer';
@@ -1023,78 +1024,82 @@ export default function App() {
                 </div>
               </div>
             </div>
-          ) : activeDoc.format === 'markdown' ? (
-            <MarkdownEditor
-              docId={activeDoc.id}
-              content={activeDoc.textContent || ''}
-              sourceMode={sourceMode}
-              focusMode={focusMode}
-              typewriterMode={typewriterMode}
-              onToggleSourceMode={() => setSourceMode((v) => !v)}
-              onChange={(next) => handleUpdateText(activeDoc.id, next)}
-              onOutlineChange={setOutline}
-              onStatsChange={setStats}
-              scrollToHeadingId={scrollTarget?.id}
-            />
-          ) : activeDoc.format === 'docx' && activeDoc.binaryContent ? (
-            <DocxViewer
-              name={activeDoc.name}
-              binary={activeDoc.binaryContent}
-              onOutlineChange={setOutline}
-              onStatsChange={setStats}
-              onConvertToMarkdown={handleConvertToMarkdown}
-              scrollToHeadingId={scrollTarget?.id}
-            />
-          ) : activeDoc.format === 'pdf' && activeDoc.binaryContent ? (
-            <PdfViewer
-              binary={activeDoc.binaryContent}
-              onOutlineChange={setOutline}
-              onStatsChange={setStats}
-              scrollToPage={scrollTarget?.index}
-            />
-          ) : activeDoc.format === 'spreadsheet' ? (
-            <SpreadsheetViewer
-              name={activeDoc.name}
-              extension={activeDoc.extension}
-              textContent={activeDoc.textContent}
-              binaryContent={activeDoc.binaryContent}
-              onDirtyChange={() => handleMarkDirty(activeDoc.id)}
-              onOutlineChange={setOutline}
-              onStatsChange={setStats}
-              onConvertToMarkdown={handleConvertToMarkdown}
-            />
-          ) : activeDoc.format === 'json' || activeDoc.format === 'yaml' ? (
-            <StructuredDataViewer
-              format={activeDoc.format}
-              content={activeDoc.textContent || ''}
-              onChange={(next) => handleUpdateText(activeDoc.id, next)}
-              onOutlineChange={setOutline}
-              onStatsChange={setStats}
-              onNotify={notify}
-            />
-          ) : activeDoc.format === 'html' ? (
-            <HtmlViewer
-              content={activeDoc.textContent || ''}
-              onChange={(next) => handleUpdateText(activeDoc.id, next)}
-              onOutlineChange={setOutline}
-              onStatsChange={setStats}
-            />
-          ) : activeDoc.format === 'epub' && activeDoc.binaryContent ? (
-            <EpubViewer
-              binary={activeDoc.binaryContent}
-              onOutlineChange={setOutline}
-              onStatsChange={setStats}
-              selectedChapterIndex={scrollTarget?.index}
-            />
           ) : (
-            <TextCodeViewer
-              extension={activeDoc.extension}
-              content={activeDoc.textContent || ''}
-              onChange={(next) => handleUpdateText(activeDoc.id, next)}
-              onOutlineChange={setOutline}
-              onStatsChange={setStats}
-              onNotify={notify}
-            />
+            <ViewerErrorBoundary resetKey={activeDoc.id}>
+              {activeDoc.format === 'markdown' ? (
+                <MarkdownEditor
+                  docId={activeDoc.id}
+                  content={activeDoc.textContent || ''}
+                  sourceMode={sourceMode}
+                  focusMode={focusMode}
+                  typewriterMode={typewriterMode}
+                  onToggleSourceMode={() => setSourceMode((v) => !v)}
+                  onChange={(next) => handleUpdateText(activeDoc.id, next)}
+                  onOutlineChange={setOutline}
+                  onStatsChange={setStats}
+                  scrollToHeadingId={scrollTarget?.id}
+                />
+              ) : activeDoc.format === 'docx' && activeDoc.binaryContent ? (
+                <DocxViewer
+                  name={activeDoc.name}
+                  binary={activeDoc.binaryContent}
+                  onOutlineChange={setOutline}
+                  onStatsChange={setStats}
+                  onConvertToMarkdown={handleConvertToMarkdown}
+                  scrollToHeadingId={scrollTarget?.id}
+                />
+              ) : activeDoc.format === 'pdf' && activeDoc.binaryContent ? (
+                <PdfViewer
+                  binary={activeDoc.binaryContent}
+                  onOutlineChange={setOutline}
+                  onStatsChange={setStats}
+                  scrollToPage={scrollTarget?.index}
+                />
+              ) : activeDoc.format === 'spreadsheet' ? (
+                <SpreadsheetViewer
+                  name={activeDoc.name}
+                  extension={activeDoc.extension}
+                  textContent={activeDoc.textContent}
+                  binaryContent={activeDoc.binaryContent}
+                  onDirtyChange={() => handleMarkDirty(activeDoc.id)}
+                  onOutlineChange={setOutline}
+                  onStatsChange={setStats}
+                  onConvertToMarkdown={handleConvertToMarkdown}
+                />
+              ) : activeDoc.format === 'json' || activeDoc.format === 'yaml' ? (
+                <StructuredDataViewer
+                  format={activeDoc.format}
+                  content={activeDoc.textContent || ''}
+                  onChange={(next) => handleUpdateText(activeDoc.id, next)}
+                  onOutlineChange={setOutline}
+                  onStatsChange={setStats}
+                  onNotify={notify}
+                />
+              ) : activeDoc.format === 'html' ? (
+                <HtmlViewer
+                  content={activeDoc.textContent || ''}
+                  onChange={(next) => handleUpdateText(activeDoc.id, next)}
+                  onOutlineChange={setOutline}
+                  onStatsChange={setStats}
+                />
+              ) : activeDoc.format === 'epub' && activeDoc.binaryContent ? (
+                <EpubViewer
+                  binary={activeDoc.binaryContent}
+                  onOutlineChange={setOutline}
+                  onStatsChange={setStats}
+                  selectedChapterIndex={scrollTarget?.index}
+                />
+              ) : (
+                <TextCodeViewer
+                  extension={activeDoc.extension}
+                  content={activeDoc.textContent || ''}
+                  onChange={(next) => handleUpdateText(activeDoc.id, next)}
+                  onOutlineChange={setOutline}
+                  onStatsChange={setStats}
+                  onNotify={notify}
+                />
+              )}
+            </ViewerErrorBoundary>
           )}
         </main>
       </div>

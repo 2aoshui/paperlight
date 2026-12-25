@@ -49,14 +49,17 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build and release Tauri bundles
+      - name: Build and release signed Tauri bundles
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
         with:
           tagName: v__VERSION__
           releaseName: 'Paperlight v__VERSION__'
-          releaseBody: 'Paperlight (轻笺) 跨平台安装包。免费、开源、轻量全格式文档阅读与写作工具。'
-          releaseDraft: true
+          releaseBody: 'Paperlight (轻笺) 跨平台安装包。支持应用内自动检测并一键更新重启。'
+          releaseDraft: false
           prerelease: false
+          includeUpdaterJson: true
           args: ${{ matrix.args }}

@@ -1,6 +1,6 @@
 [package]
 name = "paperlight"
-version = "0.1.1"
+version = "0.2.0"
 description = "Paperlight (轻笺) — Lightweight, free, open-source Typora-like multi-format document reader & editor"
 authors = ["Paperlight Contributors"]
 license = "MIT"
@@ -17,5 +17,9 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
+tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"

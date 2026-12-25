@@ -1,7 +1,7 @@
 {
   "name": "paperlight",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Paperlight (轻笺) — Lightweight, free, open-source Typora-like multi-format document reader & editor",
   "license": "MIT",
   "type": "module",
@@ -28,6 +28,8 @@
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-fs": "^2.8.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "@tiptap/extension-code-block-lowlight": "^3.35.3",
     "@tiptap/extension-highlight": "^3.35.3",
     "@tiptap/extension-image": "^3.35.3",

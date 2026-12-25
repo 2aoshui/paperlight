@@ -15,6 +15,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Printer,
+  RefreshCw,
   Save,
   Type,
   Upload,
@@ -22,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommandPalette, type PaletteAction } from './components/CommandPalette';
+import { UpdateModal } from './components/UpdateModal';
 import { ViewerErrorBoundary } from './components/ViewerErrorBoundary';
 import { DocxViewer } from './components/viewers/DocxViewer';
 import { EpubViewer } from './components/viewers/EpubViewer';
@@ -42,6 +44,12 @@ import {
   saveDocumentFile,
   triggerBlobDownload,
 } from './services/fileService';
+import {
+  APP_VERSION,
+  checkForAppUpdate,
+  getCurrentAppVersion,
+  type AppUpdateCheckResult,
+} from './services/updaterService';
 import type {
   DocumentFormat,
   DocumentStats,
@@ -114,6 +122,9 @@ export default function App() {
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [appVersion, setAppVersion] = useState(APP_VERSION);
+  const [updateResult, setUpdateResult] = useState<AppUpdateCheckResult | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -169,6 +180,23 @@ export default function App() {
     window.addEventListener('click', close);
     return () => window.removeEventListener('click', close);
   }, []);
+
+  // Load current version & silently check for desktop updates on startup
+  useEffect(() => {
+    getCurrentAppVersion().then(setAppVersion).catch(() => {});
+    if (!isTauriRuntime()) return;
+    const timer = window.setTimeout(() => {
+      checkForAppUpdate()
+        .then((res) => {
+          setUpdateResult(res);
+          if (res.available && res.latestVersion) {
+            notify(`发现新版本 v${res.latestVersion}，点击右下角版本号即可一键更新`);
+          }
+        })
+        .catch(() => {});
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [notify]);
 
   const openOrFocusDocs = useCallback((incoming: PaperlightDocument[]) => {
     if (incoming.length === 0) return;
@@ -502,6 +530,12 @@ export default function App() {
         label: typewriterMode ? '关闭打字机模式' : '开启打字机模式（光标居中）',
         run: () => setTypewriterMode((v) => !v),
       },
+      {
+        id: 'act-update',
+        category: '系统',
+        label: '检查软件更新（一键在线升级）',
+        run: () => setUpdateModalOpen(true),
+      },
       ...THEMES.map((t) => ({
         id: `theme-${t.id}`,
         category: '主题',
@@ -792,6 +826,24 @@ export default function App() {
                     打字机模式
                   </span>
                   {typewriterMode && <Check size={14} />}
+                </button>
+                <div className="pl-popover-divider" />
+                <button
+                  type="button"
+                  className="pl-popover-item"
+                  onClick={() => {
+                    setAppearanceOpen(false);
+                    setUpdateModalOpen(true);
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                    <RefreshCw size={14} />
+                    检查更新
+                  </span>
+                  <span style={{ fontSize: 11, color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    {updateResult?.available && <span className="pl-update-dot" />}
+                    v{appVersion}
+                  </span>
                 </button>
               </div>
             )}
@@ -1154,6 +1206,19 @@ export default function App() {
             </button>
           )}
           <span>{THEMES.find((t) => t.id === theme)?.name}</span>
+          <button
+            type="button"
+            className={`pl-status-btn ${updateResult?.available ? 'is-active' : ''}`}
+            onClick={() => setUpdateModalOpen(true)}
+            title={
+              updateResult?.available
+                ? `有新版本 v${updateResult.latestVersion} 可用，点击一键更新`
+                : '点击检查软件更新'
+            }
+          >
+            {updateResult?.available && <span className="pl-update-dot" />}
+            {updateResult?.available ? `可更新 v${updateResult.latestVersion}` : `v${appVersion}`}
+          </button>
         </div>
       </footer>
 
@@ -1175,6 +1240,14 @@ export default function App() {
         open={paletteOpen}
         actions={paletteActions}
         onClose={() => setPaletteOpen(false)}
+      />
+
+      {/* Software Update Modal */}
+      <UpdateModal
+        open={updateModalOpen}
+        initialResult={updateResult}
+        onClose={() => setUpdateModalOpen(false)}
+        onResultUpdate={setUpdateResult}
       />
 
       {/* Toast Notification */}

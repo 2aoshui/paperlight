@@ -11,6 +11,8 @@ node_modules
 dist
 dist-ssr
 *.local
+public/pdfjs-cmaps
+public/pdfjs-fonts
 
 # Rust / Tauri
 src-tauri/target

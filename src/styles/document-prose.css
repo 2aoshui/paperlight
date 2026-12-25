@@ -423,6 +423,7 @@
   box-shadow: var(--shadow-md);
   overflow: hidden;
   position: relative;
+  flex-shrink: 0;
 }
 
 .pl-pdf-page-label {

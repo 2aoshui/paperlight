@@ -1,13 +1,14 @@
 {
   "name": "paperlight",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Paperlight (轻笺) — Lightweight, free, open-source Typora-like multi-format document reader & editor",
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "prepare:pdf": "node scripts/copy-pdf-assets.mjs",
+    "dev": "node scripts/copy-pdf-assets.mjs && vite",
+    "build": "node scripts/copy-pdf-assets.mjs && tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
     "tauri": "tauri"

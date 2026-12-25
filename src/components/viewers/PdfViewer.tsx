@@ -1,10 +1,11 @@
+import '../../utils/polyfills';
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from 'lucide-react';
-import * as pdfjsLib from 'pdfjs-dist';
-import * as pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs';
-import { useEffect, useRef, useState } from 'react';
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import * as pdfjsWorker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DocumentStats, OutlineItem } from '../../types/document';
 
-// Register PDF.js worker handler in-memory for 100% offline reliability across Web & Tauri
+// Register PDF.js legacy worker handler in-memory for 100% offline WebView2 / Safari / WebKit reliability
 (globalThis as unknown as { pdfjsWorker?: unknown }).pdfjsWorker = pdfjsWorker;
 
 interface PdfViewerProps {
@@ -54,7 +55,7 @@ function PdfPageCanvas({ pdfDoc, pageNumber, scale }: PdfPageCanvasProps) {
   }, [pdfDoc, pageNumber, scale]);
 
   return (
-    <div id={`pl-pdf-page-${pageNumber}`} className="pl-pdf-page-wrap">
+    <div id={`pl-pdf-page-${pageNumber}`} className="pl-pdf-page-wrap" data-page={pageNumber}>
       <canvas ref={canvasRef} style={{ display: 'block' }} />
       <span className="pl-pdf-page-label">{pageNumber}</span>
     </div>
@@ -73,6 +74,7 @@ export function PdfViewer({
   const [scale, setScale] = useState(1.25);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const scrollAreaRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -82,7 +84,13 @@ export function PdfViewer({
     let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
     try {
       const dataCopy = new Uint8Array(binary);
-      loadingTask = pdfjsLib.getDocument({ data: dataCopy });
+      loadingTask = pdfjsLib.getDocument({
+        data: dataCopy,
+        cMapUrl: '/pdfjs-cmaps/',
+        cMapPacked: true,
+        standardFontDataUrl: '/pdfjs-fonts/',
+        useSystemFonts: true,
+      });
 
       loadingTask.promise
         .then((doc) => {
@@ -123,24 +131,53 @@ export function PdfViewer({
     };
   }, [binary, onOutlineChange, onStatsChange]);
 
-  const jumpToPage = (pageNum: number) => {
-    const clamped = Math.max(1, Math.min(numPages, pageNum));
-    setCurrentPage(clamped);
-    onStatsChange({
-      label: 'PDF 文档',
-      pages: numPages,
-      currentPage: clamped,
+  const jumpToPage = useCallback(
+    (pageNum: number) => {
+      if (numPages <= 0) return;
+      const clamped = Math.max(1, Math.min(numPages, pageNum));
+      setCurrentPage(clamped);
+      onStatsChange({
+        label: 'PDF 文档',
+        pages: numPages,
+        currentPage: clamped,
+      });
+      const container = scrollAreaRef.current;
+      const el = document.getElementById(`pl-pdf-page-${clamped}`);
+      if (container && el) {
+        const targetTop = Math.max(0, el.offsetTop - 20);
+        container.scrollTo({ top: targetTop, behavior: 'smooth' });
+      }
+    },
+    [numPages, onStatsChange]
+  );
+
+  // Sync active page indicator while scrolling through PDF pages
+  const handleScroll = useCallback(() => {
+    const container = scrollAreaRef.current;
+    if (!container || numPages <= 1) return;
+    const midpoint = container.scrollTop + container.clientHeight * 0.35;
+    const wraps = container.querySelectorAll<HTMLElement>('.pl-pdf-page-wrap');
+    let detected = 1;
+    wraps.forEach((el) => {
+      if (el.offsetTop <= midpoint) {
+        detected = Number(el.dataset.page) || detected;
+      }
     });
-    const el = document.getElementById(`pl-pdf-page-${clamped}`);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
+    if (detected !== currentPage) {
+      setCurrentPage(detected);
+      onStatsChange({
+        label: 'PDF 文档',
+        pages: numPages,
+        currentPage: detected,
+      });
+    }
+  }, [currentPage, numPages, onStatsChange]);
 
   useEffect(() => {
     if (scrollToPage && scrollToPage >= 1 && scrollToPage <= numPages) {
       jumpToPage(scrollToPage);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scrollToPage]);
+  }, [scrollToPage, numPages, jumpToPage]);
 
   return (
     <div className="pl-viewer-container">
@@ -197,7 +234,12 @@ export function PdfViewer({
       ) : loading || !pdfDoc ? (
         <div className="pl-banner">正在渲染 PDF 页面…</div>
       ) : (
-        <div className="pl-pdf-canvas-area">
+        <div
+          ref={scrollAreaRef}
+          className="pl-pdf-canvas-area"
+          style={{ position: 'relative' }}
+          onScroll={handleScroll}
+        >
           {Array.from({ length: numPages }, (_, idx) => (
             <PdfPageCanvas
               key={idx + 1}

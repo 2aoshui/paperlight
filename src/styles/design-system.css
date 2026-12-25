@@ -282,18 +282,29 @@ textarea {
   position: relative;
 }
 
-/* Top Chrome / Titlebar & Tab Bar */
+/* Top Chrome / Integrated Themed Titlebar & Tab Bar */
 .pl-topbar {
-  height: var(--topbar-height);
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
+  flex-direction: column;
   background: var(--bg-chrome);
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
   user-select: none;
   z-index: 20;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.pl-topbar-main {
+  height: var(--topbar-height);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  min-width: 0;
+}
+
+.pl-topbar-main.is-tauri {
+  padding-right: 0;
 }
 
 .pl-brand-group {
@@ -354,6 +365,8 @@ textarea {
   cursor: pointer;
   font-size: 12.5px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 
@@ -380,6 +393,40 @@ textarea {
   flex-shrink: 0;
 }
 
+/* Single-Row Scrollable Tab Viewport */
+.pl-tabs-viewport {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.pl-tab-scroll-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 26px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+  box-shadow: var(--shadow-sm);
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.pl-tab-scroll-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
 /* Document Tabs Strip */
 .pl-tabs-strip {
   display: flex;
@@ -387,23 +434,74 @@ textarea {
   gap: 3px;
   flex: 1;
   min-width: 0;
+  height: 100%;
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 0 4px;
-  scrollbar-width: none;
+  padding: 0 2px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.pl-tabs-strip:hover {
+  scrollbar-color: var(--border-default) transparent;
 }
 
 .pl-tabs-strip::-webkit-scrollbar {
-  display: none;
+  height: 3px;
+}
+
+.pl-tabs-strip::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+.pl-tabs-strip:hover::-webkit-scrollbar-thumb {
+  background: var(--border-default);
+}
+
+.pl-tabs-drag-spacer {
+  flex: 1 0 20px;
+  height: 100%;
+}
+
+/* Multi-Row Wrapped Tab Bar */
+.pl-topbar-drag-fill {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  overflow: hidden;
+}
+
+.pl-topbar-active-title {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pl-tabs-multirow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-chrome);
+  max-height: 118px;
+  overflow-y: auto;
 }
 
 .pl-tab {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
-  max-width: 210px;
-  padding: 0 8px 0 10px;
+  height: 29px;
+  max-width: 204px;
+  padding: 0 7px 0 9px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
@@ -470,12 +568,46 @@ textarea {
   opacity: 0;
   cursor: pointer;
   padding: 0;
+  flex-shrink: 0;
   transition: opacity var(--transition-fast), background var(--transition-fast);
 }
 
 .pl-tab:hover .pl-tab-close,
 .pl-tab.is-active .pl-tab-close {
   opacity: 0.75;
+}
+
+/* Custom Integrated Window Controls (Tauri Desktop) */
+.pl-win-controls {
+  display: inline-flex;
+  align-items: stretch;
+  height: 100%;
+  margin-left: 4px;
+  flex-shrink: 0;
+}
+
+.pl-win-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 0;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.pl-win-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.pl-win-btn.is-close:hover {
+  background: #d9483b;
+  color: #ffffff;
 }
 
 .pl-tab-close:hover {

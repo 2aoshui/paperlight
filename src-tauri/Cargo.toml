@@ -1,6 +1,6 @@
 [package]
 name = "paperlight"
-version = "0.1.0"
+version = "0.1.1"
 description = "Paperlight (轻笺) — Lightweight, free, open-source Typora-like multi-format document reader & editor"
 authors = ["Paperlight Contributors"]
 license = "MIT"

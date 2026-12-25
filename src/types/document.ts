@@ -71,4 +71,5 @@ export interface SampleFileDescriptor {
   extension: string;
   url?: string;
   inlineText?: string;
+  inlineBase64?: string;
 }

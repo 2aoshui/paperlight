@@ -130,8 +130,7 @@
 }
 
 .pl-prose ul[data-type='taskList'] li[data-checked='true'] > div {
-  color: var(--text-muted);
-  text-decoration: line-through;
+  color: var(--text-secondary);
 }
 
 /* Inline Code & Code Blocks */

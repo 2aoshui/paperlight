@@ -1,4 +1,10 @@
 import type { SampleFileDescriptor } from '../types/document';
+import {
+  DOCX_SAMPLE_B64,
+  EPUB_SAMPLE_B64,
+  PDF_SAMPLE_B64,
+  XLSX_SAMPLE_B64,
+} from './binarySamples';
 
 export const WELCOME_MARKDOWN = `# Paperlight 轻笺
 
@@ -201,7 +207,7 @@ export const SAMPLE_FILES: SampleFileDescriptor[] = [
     description: '真实 .docx 渲染阅读，支持一键转 Markdown 编辑',
     format: 'docx',
     extension: 'docx',
-    url: '/samples/product-roadmap.docx',
+    inlineBase64: DOCX_SAMPLE_B64,
   },
   {
     id: 'sample:guide.pdf',
@@ -210,7 +216,7 @@ export const SAMPLE_FILES: SampleFileDescriptor[] = [
     description: '离线高清 PDF 阅读、缩放与页码跳转',
     format: 'pdf',
     extension: 'pdf',
-    url: '/samples/paperlight-guide.pdf',
+    inlineBase64: PDF_SAMPLE_B64,
   },
   {
     id: 'sample:budget.xlsx',
@@ -219,7 +225,7 @@ export const SAMPLE_FILES: SampleFileDescriptor[] = [
     description: '多工作表表格、搜索排序、双击编辑与导出',
     format: 'spreadsheet',
     extension: 'xlsx',
-    url: '/samples/project-budget.xlsx',
+    inlineBase64: XLSX_SAMPLE_B64,
   },
   {
     id: 'sample:book.epub',
@@ -228,7 +234,7 @@ export const SAMPLE_FILES: SampleFileDescriptor[] = [
     description: '电子书章节目录联动与纸感沉浸阅读',
     format: 'epub',
     extension: 'epub',
-    url: '/samples/paperlight-essays.epub',
+    inlineBase64: EPUB_SAMPLE_B64,
   },
   {
     id: 'sample:config.json',

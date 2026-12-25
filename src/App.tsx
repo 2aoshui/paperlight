@@ -30,6 +30,7 @@ import { PdfViewer } from './components/viewers/PdfViewer';
 import { SpreadsheetViewer } from './components/viewers/SpreadsheetViewer';
 import { StructuredDataViewer } from './components/viewers/StructuredDataViewer';
 import { TextCodeViewer } from './components/viewers/TextCodeViewer';
+import { decodeBase64ToBytes } from './data/binarySamples';
 import { SAMPLE_FILES, WELCOME_MARKDOWN } from './data/sampleDocs';
 import {
   isTauriRuntime,
@@ -247,6 +248,22 @@ export default function App() {
               extension: sample.extension,
               format: sample.format,
               textContent: sample.inlineText,
+              isDirty: false,
+              isSample: true,
+              lastModified: Date.now(),
+            },
+          ]);
+          return;
+        }
+
+        if (sample.inlineBase64 !== undefined) {
+          openOrFocusDocs([
+            {
+              id: sample.id,
+              name: sample.name,
+              extension: sample.extension,
+              format: sample.format,
+              binaryContent: decodeBase64ToBytes(sample.inlineBase64),
               isDirty: false,
               isSample: true,
               lastModified: Date.now(),
@@ -685,7 +702,7 @@ export default function App() {
             </button>
 
             {appearanceOpen && (
-              <div className="pl-popover" style={{ minWidth: 236 }}>
+              <div className="pl-popover" style={{ minWidth: 268 }}>
                 <div className="pl-popover-label">纸感主题</div>
                 {THEMES.map((t) => (
                   <button

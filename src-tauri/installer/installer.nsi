@@ -82,6 +82,15 @@ ${StrLoc}
 !define ESTIMATEDSIZE "{{estimated_size}}"
 !define STARTMENUFOLDER "{{start_menu_folder}}"
 
+; Upgrades can keep shortcuts from the previous version. Ask Explorer to
+; refresh only these items (SHCNE_UPDATEITEM with SHCNF_PATHW).
+!macro RefreshPaperlightIcon path
+  ${If} ${FileExists} "${path}"
+    Push "${path}"
+    System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x0005, ws, p 0)'
+  ${EndIf}
+!macroend
+
 # additional plugins
 ;
 ; Keep above the includes below, they use plugin commands
@@ -574,6 +583,14 @@ Section Install
   ${OrIf} ${Silent}
     Call CreateOrUpdateDesktopShortcut
   ${EndIf}
+
+  !insertmacro RefreshPaperlightIcon "$INSTDIR\${MAINBINARYNAME}.exe"
+  !if "${STARTMENUFOLDER}" != ""
+    !insertmacro RefreshPaperlightIcon "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
+  !else
+    !insertmacro RefreshPaperlightIcon "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+  !endif
+  !insertmacro RefreshPaperlightIcon "$DESKTOP\${PRODUCTNAME}.lnk"
 
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL

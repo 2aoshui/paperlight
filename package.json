@@ -1,7 +1,7 @@
 {
   "name": "paperlight",
   "private": true,
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Paperlight (轻笺) — Lightweight, free, open-source multi-format local document reader & WYSIWYG editor",
   "license": "MIT",
   "type": "module",

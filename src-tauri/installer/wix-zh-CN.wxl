@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WixLocalization Culture="zh-cn" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="LaunchApp">立即启动 Paperlight 轻笺</String>
+  <String Id="DowngradeErrorMessage">您的计算机上已安装更新版本的 Paperlight 轻笺。</String>
+  <String Id="PathEnvVarFeature">将 Paperlight 安装目录添加到系统 PATH 环境变量，方便在命令行中直接启动。</String>
+  <String Id="InstallAppFeature">安装 Paperlight 轻笺主程序。</String>
+</WixLocalization>

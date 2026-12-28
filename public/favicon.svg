@@ -1,9 +1,116 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect x="6" y="6" width="52" height="52" rx="14" fill="#FAF8F4" stroke="#E2DDD3" stroke-width="2"/>
-  <path d="M20 15H37L46 24V49C46 50.1046 45.1046 51 44 51H20C18.8954 51 18 50.1046 18 49V17C18 15.8954 18.8954 15 20 15Z" fill="#FFFFFF" stroke="#2D2A26" stroke-width="2.2" stroke-linejoin="round"/>
-  <path d="M37 15V22C37 23.1046 37.8954 24 39 24H46" fill="#F2E4D9"/>
-  <path d="M37 15V22C37 23.1046 37.8954 24 39 24H46" stroke="#B85D3B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M24 31H40" stroke="#2D2A26" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M24 37.5H37" stroke="#6E6A63" stroke-width="2" stroke-linecap="round"/>
-  <path d="M24 43.5H32.5" stroke="#B85D3B" stroke-width="2" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 464 464" fill="none">
+  <defs>
+    <linearGradient id="bg-grad" x1="48" y1="28" x2="464" y2="484" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#11131B"/>
+      <stop offset="48%" stop-color="#1A1923"/>
+      <stop offset="100%" stop-color="#271B19"/>
+    </linearGradient>
+    <radialGradient id="ambient-glow" cx="386" cy="112" r="285" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFD08A" stop-opacity="0.62"/>
+      <stop offset="28%" stop-color="#EA7C44" stop-opacity="0.34"/>
+      <stop offset="62%" stop-color="#A84225" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#11131B" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cool-glow" cx="96" cy="436" r="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8FA8D8" stop-opacity="0.14"/>
+      <stop offset="55%" stop-color="#FFF2E0" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#11131B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass-sheen" x1="120" y1="28" x2="390" y2="484" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="28%" stop-color="#FFE6C9" stop-opacity="0.03"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#FFB978" stop-opacity="0.05"/>
+    </linearGradient>
+    <linearGradient id="rim-grad" x1="56" y1="36" x2="456" y2="476" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF0DC" stop-opacity="0.45"/>
+      <stop offset="32%" stop-color="#F6A266" stop-opacity="0.32"/>
+      <stop offset="68%" stop-color="#FFFFFF" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#F29B63" stop-opacity="0.26"/>
+    </linearGradient>
+    <linearGradient id="back-sheet" x1="106" y1="142" x2="292" y2="408" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF5E8" stop-opacity="0.24"/>
+      <stop offset="60%" stop-color="#E2B08C" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#B86B49" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="paper-grad" x1="156" y1="104" x2="372" y2="414" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFDF9"/>
+      <stop offset="55%" stop-color="#FAF2E7"/>
+      <stop offset="100%" stop-color="#EDE0CE"/>
+    </linearGradient>
+    <linearGradient id="paper-light-wash" x1="366" y1="118" x2="188" y2="306" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFD49A" stop-opacity="0.48"/>
+      <stop offset="35%" stop-color="#FFF4E0" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="fold-grad" x1="288" y1="104" x2="372" y2="188" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFE0A3"/>
+      <stop offset="44%" stop-color="#ED8149"/>
+      <stop offset="100%" stop-color="#B64924"/>
+    </linearGradient>
+    <linearGradient id="fold-shadow" x1="292" y1="188" x2="372" y2="214" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6E2B14" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#6E2B14" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="accent-line" x1="184" y1="342" x2="292" y2="342" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C8552E"/>
+      <stop offset="55%" stop-color="#EA8048"/>
+      <stop offset="100%" stop-color="#F9BC74"/>
+    </linearGradient>
+    <filter id="paper-shadow" x="80" y="72" width="360" height="404" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#05060A" flood-opacity="0.62"/>
+    </filter>
+    <filter id="beam-blur" x="0" y="0" width="512" height="512" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="24"/>
+    </filter>
+    <filter id="star-glow" x="328" y="48" width="136" height="136" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="9" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="squircle-clip">
+      <rect x="28" y="28" width="456" height="456" rx="108"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#squircle-clip)">
+    <rect x="28" y="28" width="456" height="456" rx="108" fill="url(#bg-grad)"/>
+    <rect x="28" y="28" width="456" height="456" rx="108" fill="url(#ambient-glow)"/>
+    <rect x="28" y="28" width="456" height="456" rx="108" fill="url(#cool-glow)"/>
+    <rect x="28" y="28" width="456" height="456" rx="108" fill="url(#glass-sheen)"/>
+
+    <g filter="url(#beam-blur)" opacity="0.22">
+      <polygon points="338,10 492,10 492,155 170,495 55,495" fill="#FFBD73"/>
+    </g>
+
+    <g transform="rotate(-9.5 232 282)">
+      <rect x="116" y="144" width="194" height="264" rx="26" fill="url(#back-sheet)" stroke="#FFF2E2" stroke-opacity="0.24" stroke-width="2"/>
+    </g>
+
+    <g filter="url(#paper-shadow)">
+      <path d="M174 104 H288 L372 188 V386 C372 401.464 359.464 414 344 414 H174 C158.536 414 146 401.464 146 386 V132 C146 116.536 158.536 104 174 104 Z" fill="url(#paper-grad)"/>
+      <path d="M174 104 H288 L372 188 V386 C372 401.464 359.464 414 344 414 H174 C158.536 414 146 401.464 146 386 V132 C146 116.536 158.536 104 174 104 Z" fill="url(#paper-light-wash)"/>
+      <path d="M174 105.5 H287.4 L370.5 188.6 V386 C370.5 400.636 358.636 412.5 344 412.5 H174 C159.364 412.5 147.5 400.636 147.5 386 V132 C147.5 117.364 159.364 105.5 174 105.5 Z" stroke="#FFFFFF" stroke-opacity="0.78" stroke-width="2"/>
+    </g>
+
+    <path d="M288 188 H372 V214 L298 197 C291 195 288 191.5 288 188 Z" fill="url(#fold-shadow)"/>
+    <path d="M288 104 V164 C288 177.255 298.745 188 312 188 H372 L288 104 Z" fill="url(#fold-grad)"/>
+    <path d="M290 106.5 L369.5 186" stroke="#FFF0CF" stroke-opacity="0.75" stroke-width="2.5" stroke-linecap="round"/>
+
+    <rect x="184" y="220" width="134" height="17" rx="8.5" fill="#211D1A"/>
+    <rect x="184" y="258" width="150" height="13" rx="6.5" fill="#6D645B" fill-opacity="0.88"/>
+    <rect x="184" y="290" width="118" height="13" rx="6.5" fill="#9A8F82" fill-opacity="0.80"/>
+
+    <rect x="184" y="332" width="100" height="14" rx="7" fill="url(#accent-line)"/>
+    <circle cx="300" cy="339" r="7" fill="#F8B064"/>
+
+    <g filter="url(#star-glow)">
+      <path d="M394 86 C396 106 404 114 424 116 C404 118 396 126 394 146 C392 126 384 118 364 116 C384 114 392 106 394 86 Z" fill="#FFF9ED"/>
+    </g>
+    <path d="M420 148 C421 156 424 159 432 160 C424 161 421 164 420 172 C419 164 416 161 408 160 C416 159 419 156 420 148 Z" fill="#FFD598" fill-opacity="0.92"/>
+  </g>
+
+  <rect x="29.5" y="29.5" width="453" height="453" rx="106.5" stroke="url(#rim-grad)" stroke-width="3"/>
 </svg>

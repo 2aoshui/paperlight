@@ -12,11 +12,11 @@ export const WELCOME_MARKDOWN = `# Paperlight 轻笺
 
 > **轻如纸笺，光洁通透。** 一款免费、开源、轻量化的跨平台全格式文档阅读与写作软件。
 
-Paperlight 致力于提供安静、纯粹、无干扰的桌面文档空间，将 **所见即所得（WYSIWYG）Markdown 写作** 与 **全格式本地文档阅读/编辑** 融为一体。
+Paperlight 致力于提供安静、纯粹、无干扰的桌面文档空间，将 **Markdown 可视化编辑** 与 **全格式本地文档阅读/编辑** 融为一体。
 
 ## 核心特性
 
-- [x] **沉浸式所见即所得写作**：实时渲染标题、表格、代码块、待办事项，按 \`Ctrl + /\` 一键切换源码视图
+- [x] **可视化编辑**：实时渲染标题、表格、代码块、待办事项，按 \`Ctrl + /\` 一键切换源码视图
 - [x] **数学公式与图表**：原生支持 KaTeX 数学公式与 Mermaid 流程图，点击即可就地编辑
 - [x] **全格式文档直开**：拖拽或点击即可打开 \`.md\`、\`.docx\`、\`.pdf\`、\`.pptx\`、\`.ppt\`、\`.odp\`、\`.xlsx\`、\`.xls\`、\`.csv\`、\`.json\`、\`.yaml\`、\`.html\`、\`.epub\` 及常见源代码
 - [x] **电子表格深度编辑**：支持单元格拖拽选区、填充柄智能序列/公式拖拽、选区拖拽移动、45+ 常用公式函数、富格式工具栏与样式保存
@@ -46,7 +46,7 @@ graph LR
 
 | 文档类别 | 支持扩展名 | 支持能力 |
 | --- | --- | --- |
-| Markdown | \`.md\`, \`.markdown\`, \`.mdx\` | 所见即所得、源码切换、大纲、KaTeX、Mermaid、导出 |
+| Markdown | \`.md\`, \`.markdown\`, \`.mdx\` | 可视化编辑、源码切换、大纲、KaTeX、Mermaid、导出 |
 | 办公文档 | \`.docx\`, \`.pdf\` | 优雅排版阅读、Word 一键转 Markdown 编辑、PDF 缩放翻页 |
 | 演示文稿 | \`.pptx\`, \`.ppt\`, \`.ppsx\`, \`.potx\`, \`.odp\` | 缩略图导航、演讲者备注、全屏放映（F5/Shift+F5）、转 Markdown |
 | 表格数据 | \`.xlsx\`, \`.xls\`, \`.csv\`, \`.tsv\`, \`.ods\` | 拖拽填充与移动、公式函数引擎、富格式编辑、多工作表与样式导出 |
@@ -196,7 +196,7 @@ export const SAMPLE_FILES: SampleFileDescriptor[] = [
     id: 'sample:welcome.md',
     name: '欢迎使用 Paperlight.md',
     category: 'Markdown',
-    description: '所见即所得、KaTeX 公式、Mermaid 图表与大纲',
+    description: '可视化编辑、KaTeX 公式、Mermaid 图表与大纲',
     format: 'markdown',
     extension: 'md',
     inlineText: WELCOME_MARKDOWN,

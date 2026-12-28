@@ -1,4 +1,4 @@
-import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Component, Suspense, type ErrorInfo, type ReactNode } from 'react';
 
 interface Props {
   resetKey: string;
@@ -34,6 +34,10 @@ export class ViewerErrorBoundary extends Component<Props, State> {
         </div>
       );
     }
-    return this.props.children;
+    return (
+      <Suspense fallback={<div className="pl-viewer-pending" role="status">正在打开文档…</div>}>
+        {this.props.children}
+      </Suspense>
+    );
   }
 }

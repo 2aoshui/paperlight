@@ -1,0 +1,128 @@
+/* The launch screen is outside React and uses only local assets and system fonts. */
+#pl-launch {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(ellipse 48% 58% at 50% 42%, var(--accent-soft), transparent),
+    var(--bg-canvas);
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  color: var(--text-primary);
+  user-select: none;
+}
+
+.pl-launch-brand {
+  display: grid;
+  justify-items: center;
+  margin-bottom: 4vh;
+}
+
+.pl-launch-mark {
+  position: relative;
+  isolation: isolate;
+  animation: pl-unfold 440ms cubic-bezier(.2, .8, .3, 1) both;
+}
+
+.pl-launch-mark::before,
+.pl-launch-mark::after {
+  content: '';
+  position: absolute;
+  inset: 3px 5px;
+  z-index: -1;
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+  transform-origin: 50% 95%;
+  animation: pl-fan 2.2s ease-in-out infinite;
+}
+
+.pl-launch-mark::before { --tilt: -22deg; }
+.pl-launch-mark::after { --tilt: 22deg; }
+
+.pl-launch-mark img {
+  display: block;
+  border-radius: 23.44%;
+  box-shadow: 0 12px 25px -10px rgba(219, 77, 25, .48);
+}
+
+.pl-launch-name {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 24px 0 26px;
+  font-size: 30px;
+  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: -.035em;
+}
+
+.pl-launch-name span {
+  padding-left: 14px;
+  border-left: 1px solid var(--border-strong);
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: .08em;
+}
+
+.pl-launch-track {
+  width: 136px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--border-default);
+}
+
+.pl-launch-track::after {
+  content: '';
+  display: block;
+  height: 100%;
+  width: 45%;
+  border-radius: inherit;
+  background: var(--accent);
+  animation: pl-stroke 1.35s ease-in-out infinite alternate;
+}
+
+.pl-launch-recovery {
+  position: absolute;
+  bottom: 10%;
+  font-size: 13px;
+  color: var(--text-secondary);
+  visibility: hidden;
+  animation: pl-reveal 0s 12s forwards;
+}
+
+.pl-launch-recovery a { color: var(--accent); }
+
+@keyframes pl-unfold {
+  from { transform: translateY(8px) scale(.88) rotate(-6deg); }
+  to { transform: none; }
+}
+
+@keyframes pl-fan {
+  0%, 100% { transform: rotate(0); }
+  25%, 65% { transform: rotate(var(--tilt)); }
+}
+
+@keyframes pl-stroke {
+  from { transform: translateX(0); }
+  to { transform: translateX(122%); }
+}
+
+@keyframes pl-reveal {
+  to { visibility: visible; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pl-launch-mark,
+  .pl-launch-mark::before,
+  .pl-launch-mark::after,
+  .pl-launch-track::after {
+    animation: none;
+  }
+
+  .pl-launch-track { display: none; }
+}

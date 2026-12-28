@@ -31,15 +31,15 @@ import {
   Strikethrough,
   Table as TableIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef } from 'react';
+import { lazy, useCallback, useEffect, useRef } from 'react';
 import type { DocumentStats, OutlineItem } from '../../types/document';
 import { computeTextStats } from '../../utils/formatDetector';
 import { htmlToMarkdown, markdownToHtml } from '../../utils/markdownCodec';
-import { CodeEditor } from './CodeEditor';
 import { MathBlockExtension } from './markdown/MathBlockExtension';
 import { MathInlineExtension } from './markdown/MathInlineExtension';
 import { MermaidBlockExtension } from './markdown/MermaidBlockExtension';
 
+const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
 const lowlight = createLowlight(common);
 
 interface MarkdownEditorProps {
@@ -401,7 +401,7 @@ export function MarkdownEditor({
           )}
           {sourceMode && (
             <span style={{ fontSize: 12, color: 'var(--text-muted)', paddingLeft: 4 }}>
-              Markdown 源码模式 — 按 Ctrl+/ 返回所见即所得视图
+              Markdown 源码模式 — 按 Ctrl+/ 返回可视化编辑
             </span>
           )}
         </div>
@@ -413,7 +413,7 @@ export function MarkdownEditor({
             onClick={() => sourceMode && onToggleSourceMode()}
           >
             <Eye size={13} />
-            所见即所得
+            可视化编辑
           </button>
           <button
             type="button"

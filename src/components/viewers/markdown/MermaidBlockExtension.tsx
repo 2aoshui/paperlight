@@ -1,6 +1,5 @@
 import { Node, mergeAttributes } from '@tiptap/core';
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
-import mermaid from 'mermaid';
 import { useContext, useEffect, useId, useState } from 'react';
 import { DarkModeContext } from '../../../themes';
 
@@ -28,6 +27,8 @@ function MermaidBlockComponent({ node, updateAttributes }: NodeViewProps) {
         return;
       }
       try {
+        const { default: mermaid } = await import('mermaid');
+        if (cancelled) return;
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: 'loose',

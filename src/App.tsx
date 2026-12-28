@@ -34,7 +34,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CommandPalette, type PaletteAction } from './components/CommandPalette';
 import { ContextMenu, type ContextMenuItem } from './components/ContextMenu';
 import { NewFileModal } from './components/NewFileModal';
@@ -43,16 +43,8 @@ import { SettingsModal } from './components/SettingsModal';
 import { ThemePicker } from './components/ThemePicker';
 import { UpdateModal } from './components/UpdateModal';
 import { ViewerErrorBoundary } from './components/ViewerErrorBoundary';
-import { DocxViewer } from './components/viewers/DocxViewer';
-import { EpubViewer } from './components/viewers/EpubViewer';
-import { HtmlViewer } from './components/viewers/HtmlViewer';
 import { BrandMark } from './components/BrandMark';
 import { MarkdownEditor } from './components/viewers/MarkdownEditor';
-import { PdfViewer } from './components/viewers/PdfViewer';
-import { PresentationViewer } from './components/viewers/PresentationViewer';
-import { SpreadsheetViewer } from './components/viewers/SpreadsheetViewer';
-import { StructuredDataViewer } from './components/viewers/StructuredDataViewer';
-import { TextCodeViewer } from './components/viewers/TextCodeViewer';
 import { decodeBase64ToBytes } from './data/binarySamples';
 import { SAMPLE_FILES, WELCOME_MARKDOWN } from './data/sampleDocs';
 import {
@@ -91,6 +83,32 @@ import {
   isBinaryFormat,
 } from './utils/formatDetector';
 import { buildExportHtml, markdownToHtml } from './utils/markdownCodec';
+
+// Keep the welcome editor available immediately. Load other formats on first use.
+const DocxViewer = lazy(() =>
+  import('./components/viewers/DocxViewer').then((m) => ({ default: m.DocxViewer }))
+);
+const EpubViewer = lazy(() =>
+  import('./components/viewers/EpubViewer').then((m) => ({ default: m.EpubViewer }))
+);
+const HtmlViewer = lazy(() =>
+  import('./components/viewers/HtmlViewer').then((m) => ({ default: m.HtmlViewer }))
+);
+const PdfViewer = lazy(() =>
+  import('./components/viewers/PdfViewer').then((m) => ({ default: m.PdfViewer }))
+);
+const PresentationViewer = lazy(() =>
+  import('./components/viewers/PresentationViewer').then((m) => ({ default: m.PresentationViewer }))
+);
+const SpreadsheetViewer = lazy(() =>
+  import('./components/viewers/SpreadsheetViewer').then((m) => ({ default: m.SpreadsheetViewer }))
+);
+const StructuredDataViewer = lazy(() =>
+  import('./components/viewers/StructuredDataViewer').then((m) => ({ default: m.StructuredDataViewer }))
+);
+const TextCodeViewer = lazy(() =>
+  import('./components/viewers/TextCodeViewer').then((m) => ({ default: m.TextCodeViewer }))
+);
 
 interface PersistedDocEntry {
   kind: 'path' | 'sample' | 'memory';
@@ -383,6 +401,28 @@ export default function App() {
     };
   }, [isTauri, restoreSession]);
 
+  // Fade over the restored workspace, without keeping a ready app waiting.
+  useEffect(() => {
+    if (!sessionReady) return;
+    const launch = document.getElementById('pl-launch');
+    if (!launch) return;
+    const frame = requestAnimationFrame(() => {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        launch.remove();
+        return;
+      }
+      launch.style.pointerEvents = 'none';
+      launch.setAttribute('aria-hidden', 'true');
+      const fade = launch.animate({ opacity: [1, 0] }, {
+        duration: 240,
+        easing: 'ease-out',
+        fill: 'forwards',
+      });
+      fade.onfinish = () => launch.remove();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [sessionReady]);
+
   // Persist open session automatically whenever tabs or folder change (only after hydration completes)
   useEffect(() => {
     if (!sessionReady) return;
@@ -594,13 +634,17 @@ export default function App() {
   }, []);
 
   const handleCreateByType = useCallback(
-    (extOrFilename: string) => {
-      const newDoc = createNewDocumentByType(extOrFilename, docs);
-      openOrFocusDocs([newDoc]);
-      if (newDoc.format === 'markdown') {
-        setSourceMode(false);
+    async (extOrFilename: string) => {
+      try {
+        const newDoc = await createNewDocumentByType(extOrFilename, docs);
+        openOrFocusDocs([newDoc]);
+        if (newDoc.format === 'markdown') {
+          setSourceMode(false);
+        }
+        notify(`已新建 ${newDoc.name}`);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : '新建文档失败');
       }
-      notify(`已新建 ${newDoc.name}`);
     },
     [docs, openOrFocusDocs, notify]
   );
@@ -1153,7 +1197,7 @@ export default function App() {
       const items: ContextMenuItem[] = [
         {
           id: 'sctx-new',
-          label: '新建文档（选择类型）…',
+          label: '新建文档…',
           icon: <FilePlus2 size={14} />,
           onClick: () => setNewFileModalOpen(true),
         },
@@ -1389,7 +1433,7 @@ export default function App() {
       {
         id: 'act-source',
         category: '视图',
-        label: sourceMode ? '切换到所见即所得视图' : '切换到 Markdown 源码模式',
+        label: sourceMode ? '切换到可视化编辑' : '切换到 Markdown 源码模式',
         shortcut: 'Ctrl+/',
         run: () => setSourceMode((v) => !v),
       },
@@ -1573,7 +1617,7 @@ export default function App() {
                   type="button"
                   className="pl-icon-btn"
                   onClick={() => setNewFileModalOpen(true)}
-                  title="新建文档（选择文件类型，Ctrl+Shift+N）"
+                  title="新建文档（Ctrl+Shift+N）"
                   aria-label="新建文档"
                 >
                   <FilePlus2 size={15} />
@@ -1938,7 +1982,7 @@ export default function App() {
               type="button"
               className="pl-icon-btn"
               onClick={() => setNewFileModalOpen(true)}
-              title="新建文档（选择文件类型，Ctrl+Shift+N）"
+              title="新建文档（Ctrl+Shift+N）"
               aria-label="新建文档"
             >
               <FilePlus2 size={15} />
@@ -2096,9 +2140,9 @@ export default function App() {
                     type="button"
                     className="pl-sidebar-section-action"
                     onClick={() => setNewFileModalOpen(true)}
-                    title="新建指定类型文档 (Ctrl+Shift+N)"
+                    title="新建文档（Ctrl+Shift+N）"
                   >
-                    + 新建类型
+                    + 新建文档
                   </button>
                 </div>
                 {!openedCollapsed &&
@@ -2134,7 +2178,7 @@ export default function App() {
                         color: 'var(--text-muted)',
                       }}
                     >
-                      暂无打开的文档，点击上方「+ 新建类型」或拖入文件。
+                      暂无打开的文档，点击上方「+ 新建文档」或拖入文件。
                     </div>
                   ))}
 
@@ -2207,7 +2251,7 @@ export default function App() {
               type="button"
               className="pl-sidebar-primary-btn"
               onClick={() => setNewFileModalOpen(true)}
-              title="新建文档（选择文件类型，Ctrl+N）"
+              title="新建文档（Ctrl+N）"
             >
               <FilePlus2 size={13} />
               新建
@@ -2227,7 +2271,7 @@ export default function App() {
 
         {/* Main Viewer Stage */}
         <main className="pl-stage">
-          {!activeDoc ? (
+          {!sessionReady ? null : !activeDoc ? (
             <div className="pl-welcome">
               <div className="pl-welcome-inner">
                 <div className="pl-welcome-head">
@@ -2250,7 +2294,7 @@ export default function App() {
                     onClick={() => setNewFileModalOpen(true)}
                   >
                     <FilePlus2 size={15} />
-                    新建文档（选择类型）
+                    新建文档
                   </button>
                   <button type="button" className="pl-action-btn" onClick={handleOpenFiles}>
                     <FolderOpen size={15} />
@@ -2395,10 +2439,10 @@ export default function App() {
               type="button"
               className={`pl-status-btn ${sourceMode ? 'is-active' : ''}`}
               onClick={() => setSourceMode((v) => !v)}
-              title="切换源码模式 (Ctrl+/)"
+              title={sourceMode ? '切换到可视化编辑（Ctrl+/）' : '切换到源码模式（Ctrl+/）'}
             >
               <Code2 size={12} />
-              {sourceMode ? '源码模式' : '所见即所得'}
+              {sourceMode ? '源码模式' : '可视化编辑'}
             </button>
           )}
           <span>{activeDoc ? stats.label : '就绪 · 支持拖放打开任意文档'}</span>

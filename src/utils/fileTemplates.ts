@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import type { PaperlightDocument } from '../types/document';
 import { detectDocumentFormat, getFileExtension } from '../utils/formatDetector';
 import { createBlankPptxBytes } from './pptxBuilder';
@@ -18,7 +17,7 @@ export const NEW_FILE_TEMPLATES: FileTemplateOption[] = [
     label: 'Markdown 文档',
     ext: 'md',
     badge: 'MD',
-    description: '空白笔记，支持所见即所得与公式图表',
+    description: '空白笔记，支持可视化编辑、公式和图表',
     category: 'doc',
   },
   {
@@ -103,7 +102,8 @@ export const NEW_FILE_TEMPLATES: FileTemplateOption[] = [
   },
 ];
 
-function createBlankXlsxBytes(): Uint8Array {
+async function createBlankXlsxBytes(): Promise<Uint8Array> {
+  const XLSX = await import('xlsx');
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet([
     ['项目名称', '数量', '单价', '小计'],
@@ -116,10 +116,10 @@ function createBlankXlsxBytes(): Uint8Array {
   return new Uint8Array(buf);
 }
 
-export function createNewDocumentByType(
+export async function createNewDocumentByType(
   extOrFilename: string,
   existingDocs: PaperlightDocument[]
-): PaperlightDocument {
+): Promise<PaperlightDocument> {
   let filename = extOrFilename.trim();
   if (!filename.includes('.')) {
     const cleanExt = filename.replace(/^\.+/, '') || 'md';
@@ -140,7 +140,7 @@ export function createNewDocumentByType(
       name: filename,
       extension: 'xlsx',
       format: 'spreadsheet',
-      binaryContent: createBlankXlsxBytes(),
+      binaryContent: await createBlankXlsxBytes(),
       isDirty: false,
       lastModified: Date.now(),
     };

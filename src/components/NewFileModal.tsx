@@ -40,7 +40,7 @@ export function NewFileModal({ open, onClose, onCreate }: NewFileModalProps) {
         <div className="pl-update-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
             <FilePlus2 size={16} style={{ color: 'var(--accent)' }} />
-            <span>新建文档 — 选择文件类型</span>
+            <span>新建文档</span>
           </div>
           <button type="button" className="pl-icon-btn" onClick={onClose} aria-label="关闭">
             <X size={15} />

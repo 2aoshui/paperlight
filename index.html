@@ -7,6 +7,7 @@
       document.documentElement.dataset.theme = localStorage.getItem('pl_theme') || 'paper';
     </script>
     <link rel="stylesheet" href="/src/styles/themes.css" />
+    <link rel="stylesheet" href="/src/styles/startup.css" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
@@ -19,9 +20,22 @@
     <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@400;600;700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
   </head>
   <body>
+    <!-- Paint the local brand before the application module has loaded. -->
+    <div id="pl-launch">
+      <div class="pl-launch-brand" role="status" aria-label="正在启动 Paperlight 轻笺">
+        <div class="pl-launch-mark" aria-hidden="true">
+          <img src="/favicon.svg" width="80" height="80" alt="" draggable="false" />
+        </div>
+        <div class="pl-launch-name">Paperlight <span>轻笺</span></div>
+        <div class="pl-launch-track" aria-hidden="true"></div>
+      </div>
+      <div class="pl-launch-recovery">启动时间较长，<a href="./">重新加载</a></div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

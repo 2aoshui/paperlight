@@ -81,14 +81,62 @@ ${StrLoc}
 !define UNINSTALLERSIGNCOMMAND "{{uninstaller_sign_cmd}}"
 !define ESTIMATEDSIZE "{{estimated_size}}"
 !define STARTMENUFOLDER "{{start_menu_folder}}"
+!define PAPERLIGHTICONFILE "paperlight-icon-${VERSION}.ico"
 
-; Upgrades can keep shortcuts from the previous version. Ask Explorer to
-; refresh only these items (SHCNE_UPDATEITEM with SHCNF_PATHW).
+; Upgrades can keep shortcuts from the previous version and Windows Explorer
+; caches icons by (path, index). Ship a versioned .ico file so every release
+; gets a fresh cache key, update shortcut icon locations, and flush Explorer.
 !macro RefreshPaperlightIcon path
   ${If} ${FileExists} "${path}"
     Push "${path}"
-    System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x0005, ws, p 0)'
+    ; SHCNE_UPDATEITEM (0x2000) with SHCNF_PATHW | SHCNF_FLUSH (0x1005)
+    System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x1005, ws, p 0)'
   ${EndIf}
+!macroend
+
+!macro SetPaperlightShortcutIcon shortcut iconPath
+  ${If} ${FileExists} "${shortcut}"
+    !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+    ${If} $0 P<> 0
+      ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}", .r1)'
+      ${If} $1 P<> 0
+        Push "${shortcut}"
+        ${IPersistFile::Load} $1 '(s, ${STGM_READWRITE}).r2'
+        ${If} $2 = 0
+          Push "${iconPath}"
+          ${IShellLink::SetIconLocation} $0 '(s, 0)'
+          Push "${shortcut}"
+          ${IPersistFile::Save} $1 '(s, 1)'
+        ${EndIf}
+        ${IUnknown::Release} $1 ""
+      ${EndIf}
+      ${IUnknown::Release} $0 ""
+    ${EndIf}
+    !insertmacro RefreshPaperlightIcon "${shortcut}"
+  ${EndIf}
+!macroend
+
+; Like IsShortcutTarget in shell.nsh, but passes flags=0 so env vars like
+; %LOCALAPPDATA% inside pinned taskbar .lnk files are expanded before comparing.
+!macro IsShortcutExpandedTarget shortcut target
+  StrCpy $3 0
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${If} $0 P<> 0
+    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}", .r1)'
+    ${If} $1 P<> 0
+      Push "${shortcut}"
+      ${IPersistFile::Load} $1 '(s, ${STGM_READ}).r2'
+      ${If} $2 = 0
+        ${IShellLink::GetPath} $0 '(.r2, ${MAX_PATH}, 0, 0)'
+        ${If} $2 == "${target}"
+          StrCpy $3 1
+        ${EndIf}
+      ${EndIf}
+      ${IUnknown::Release} $1 ""
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
+  ${EndIf}
+  Push $3
 !macroend
 
 # additional plugins
@@ -130,6 +178,11 @@ Var ExistingVersion
 ; How ${VERSION} compares to the version of a previous installation,
 ; 0 if equal, 1 if we are upgrading and -1 if we are downgrading
 Var VersionCompareResult
+
+; Scratch variables for refreshing pinned Windows taskbar shortcuts
+Var TaskbarPinDir
+Var TaskbarPinFindHandle
+Var TaskbarPinFile
 
 ; Macros and variables only, with no instructions and no dependency on installer
 ; state, so that they stay safe to include from anywhere in a template
@@ -304,7 +357,7 @@ Page custom PageReinstall PageLeaveReinstall
 ; Use show readme button in the finish page as a button create a desktop shortcut
 !define MUI_FINISHPAGE_SHOWREADME
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "$(createDesktop)"
-!define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateOrUpdateDesktopShortcut
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateOrUpdatePaperlightDesktopShortcut
 ; Show run app after installation.
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION RunMainBinary
@@ -322,6 +375,46 @@ Page custom PageReinstall PageLeaveReinstall
   !insertmacro NSIS_HOOK_PREFINISHPAGE
 !endif
 !insertmacro MUI_PAGE_FINISH
+
+Function CreateOrUpdatePaperlightDesktopShortcut
+  Call CreateOrUpdateDesktopShortcut
+  !insertmacro SetPaperlightShortcutIcon "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${PAPERLIGHTICONFILE}"
+FunctionEnd
+
+Function RefreshTaskbarPinnedShortcuts
+  ; Pinned taskbar shortcuts live in the current user's Roaming profile.
+  SetShellVarContext current
+  StrCpy $TaskbarPinDir "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+  ${If} ${FileExists} "$TaskbarPinDir\*.*"
+    FindFirst $TaskbarPinFindHandle $TaskbarPinFile "$TaskbarPinDir\*.lnk"
+    ${DoWhile} $TaskbarPinFile != ""
+      !insertmacro IsShortcutTarget "$TaskbarPinDir\$TaskbarPinFile" "$INSTDIR\${MAINBINARYNAME}.exe"
+      Pop $ShortcutTargetMatches
+      ${If} $ShortcutTargetMatches <> 1
+        !insertmacro IsShortcutExpandedTarget "$TaskbarPinDir\$TaskbarPinFile" "$INSTDIR\${MAINBINARYNAME}.exe"
+        Pop $ShortcutTargetMatches
+      ${EndIf}
+      ${If} $ShortcutTargetMatches <> 1
+      ${AndIf} $OldMainBinaryName != ""
+      ${AndIf} $OldMainBinaryName != "${MAINBINARYNAME}.exe"
+        !insertmacro IsShortcutExpandedTarget "$TaskbarPinDir\$TaskbarPinFile" "$INSTDIR\$OldMainBinaryName"
+        Pop $ShortcutTargetMatches
+        ${If} $ShortcutTargetMatches = 1
+          !insertmacro SetShortcutTarget "$TaskbarPinDir\$TaskbarPinFile" "$INSTDIR\${MAINBINARYNAME}.exe"
+        ${EndIf}
+      ${EndIf}
+      ${If} $ShortcutTargetMatches = 1
+        !insertmacro SetLnkAppUserModelId "$TaskbarPinDir\$TaskbarPinFile"
+        !insertmacro SetPaperlightShortcutIcon "$TaskbarPinDir\$TaskbarPinFile" "$INSTDIR\${PAPERLIGHTICONFILE}"
+      ${EndIf}
+      FindNext $TaskbarPinFindHandle $TaskbarPinFile
+    ${Loop}
+    ${If} $TaskbarPinFindHandle != ""
+      FindClose $TaskbarPinFindHandle
+    ${EndIf}
+  ${EndIf}
+  !insertmacro SetContext
+FunctionEnd
 
 Function RunMainBinary
   nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
@@ -499,6 +592,10 @@ Section Install
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
 
+  ; Ship a versioned .ico file so each release uses a fresh Windows icon cache key
+  Delete "$INSTDIR\paperlight-icon-*.ico"
+  File "/oname=${PAPERLIGHTICONFILE}" "${TAURIDIR}\icons\icon.ico"
+
   ; Copy resources
   {{#each resources_dirs}}
     CreateDirectory "$INSTDIR\\{{this}}"
@@ -516,7 +613,7 @@ Section Install
   {{#each file_associations as |association| ~}}
     {{#each association.ext as |ext| ~}}
       {{#with (association-description association.description ext) as |description| ~}}
-         !insertmacro APP_ASSOCIATE "{{ext}}" "{{or association.name ext}}" "{{description}}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0" "Open with ${PRODUCTNAME}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
+         !insertmacro APP_ASSOCIATE "{{ext}}" "{{or association.name ext}}" "{{description}}" "$\"$INSTDIR\${PAPERLIGHTICONFILE}$\",0" "Open with ${PRODUCTNAME}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
       {{/with}}
     {{/each}}
   {{/each}}
@@ -525,7 +622,7 @@ Section Install
   {{#each deep_link_protocols as |protocol| ~}}
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}" "URL Protocol" ""
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}" "" "URL:${BUNDLEID} protocol"
-    WriteRegStr SHCTX "Software\Classes\\{{protocol}}\DefaultIcon" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
+    WriteRegStr SHCTX "Software\Classes\\{{protocol}}\DefaultIcon" "" "$\"$INSTDIR\${PAPERLIGHTICONFILE}$\",0"
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
   {{/each}}
 
@@ -553,7 +650,7 @@ Section Install
 
   ; Registry information for add/remove programs
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayName" "${PRODUCTNAME}"
-  WriteRegStr SHCTX "${UNINSTKEY}" "DisplayIcon" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\""
+  WriteRegStr SHCTX "${UNINSTKEY}" "DisplayIcon" "$\"$INSTDIR\${PAPERLIGHTICONFILE}$\""
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr SHCTX "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"
   WriteRegStr SHCTX "${UNINSTKEY}" "InstallLocation" "$\"$INSTDIR$\""
@@ -581,16 +678,21 @@ Section Install
   ; because finish page will be skipped
   ${If} $PassiveMode = 1
   ${OrIf} ${Silent}
-    Call CreateOrUpdateDesktopShortcut
+    Call CreateOrUpdatePaperlightDesktopShortcut
   ${EndIf}
 
-  !insertmacro RefreshPaperlightIcon "$INSTDIR\${MAINBINARYNAME}.exe"
+  ; Point all existing shortcuts (Start Menu, Desktop, pinned Taskbar) to the versioned icon
   !if "${STARTMENUFOLDER}" != ""
-    !insertmacro RefreshPaperlightIcon "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
+    !insertmacro SetPaperlightShortcutIcon "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "$INSTDIR\${PAPERLIGHTICONFILE}"
   !else
-    !insertmacro RefreshPaperlightIcon "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+    !insertmacro SetPaperlightShortcutIcon "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${PAPERLIGHTICONFILE}"
   !endif
-  !insertmacro RefreshPaperlightIcon "$DESKTOP\${PRODUCTNAME}.lnk"
+  !insertmacro SetPaperlightShortcutIcon "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${PAPERLIGHTICONFILE}"
+  Call RefreshTaskbarPinnedShortcuts
+
+  !insertmacro RefreshPaperlightIcon "$INSTDIR\${MAINBINARYNAME}.exe"
+  ; SHCNE_ASSOCCHANGED (0x08000000) with SHCNF_IDLIST (0x0000) flushes Explorer icon bindings
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x0000, p 0, p 0)'
 
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
@@ -681,6 +783,7 @@ Section Uninstall
   ; Delete the app directory and its content from disk
   ; Copy main executable
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
+  Delete "$INSTDIR\paperlight-icon-*.ico"
 
   ; Delete resources
   {{#each resources}}
@@ -779,6 +882,8 @@ Section Uninstall
     RmDir /r "$APPDATA\${BUNDLEID}"
     RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
   ${EndIf}
+
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x0000, p 0, p 0)'
 
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL
     !insertmacro NSIS_HOOK_POSTUNINSTALL

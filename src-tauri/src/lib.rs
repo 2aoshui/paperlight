@@ -4,33 +4,60 @@ fn set_taskbar_icon(window: &tauri::WebviewWindow) -> Result<(), Box<dyn std::er
     use windows::{
         core::PCWSTR,
         Win32::{
-            Foundation::{LPARAM, WPARAM},
+            Foundation::{HINSTANCE, LPARAM, WPARAM},
             System::LibraryLoader::GetModuleHandleW,
             UI::WindowsAndMessaging::{
-                LoadImageW, SendMessageW, ICON_BIG, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED,
+                GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON,
+                LR_DEFAULTSIZE, LR_SHARED, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
                 WM_SETICON,
             },
         },
     };
 
     let hwnd = window.hwnd()?;
-    // Tao sets ICON_SMALL. Supply ICON_BIG from the same multi-size EXE resource.
+    let resource = PCWSTR(WINDOWS_APP_ICON_RESOURCE_ID as usize as *const u16);
+    // Supply both ICON_BIG and ICON_SMALL from the multi-size EXE icon resource
+    // so the taskbar button, Alt+Tab switcher, and hover preview header stay in sync.
     // SAFETY: setup runs on the window thread. The numeric ID is a MAKEINTRESOURCE
-    // value and Windows keeps the shared icon alive for the lifetime of the process.
+    // value and LR_SHARED keeps the loaded icons alive for the process lifetime.
     unsafe {
-        let icon = LoadImageW(
-            Some(GetModuleHandleW(PCWSTR::null())?.into()),
-            PCWSTR(WINDOWS_APP_ICON_RESOURCE_ID as usize as *const u16),
-            IMAGE_ICON,
-            0,
-            0,
-            LR_DEFAULTSIZE | LR_SHARED,
-        )?;
+        let module: HINSTANCE = GetModuleHandleW(PCWSTR::null())?.into();
+
+        let big_w = GetSystemMetrics(SM_CXICON);
+        let big_h = GetSystemMetrics(SM_CYICON);
+        let big_flags = if big_w > 0 && big_h > 0 {
+            LR_SHARED
+        } else {
+            LR_DEFAULTSIZE | LR_SHARED
+        };
+        let big_icon = LoadImageW(Some(module), resource, IMAGE_ICON, big_w, big_h, big_flags)?;
         SendMessageW(
             hwnd,
             WM_SETICON,
             Some(WPARAM(ICON_BIG as usize)),
-            Some(LPARAM(icon.0 as isize)),
+            Some(LPARAM(big_icon.0 as isize)),
+        );
+
+        let small_w = GetSystemMetrics(SM_CXSMICON);
+        let small_h = GetSystemMetrics(SM_CYSMICON);
+        let small_flags = if small_w > 0 && small_h > 0 {
+            LR_SHARED
+        } else {
+            LR_DEFAULTSIZE | LR_SHARED
+        };
+        let small_icon = LoadImageW(
+            Some(module),
+            resource,
+            IMAGE_ICON,
+            small_w,
+            small_h,
+            small_flags,
+        )?;
+        SendMessageW(
+            hwnd,
+            WM_SETICON,
+            Some(WPARAM(ICON_SMALL as usize)),
+            Some(LPARAM(small_icon.0 as isize)),
         );
     }
     Ok(())

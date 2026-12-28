@@ -62,9 +62,9 @@ npm run tauri dev
 npm run tauri build
 ```
 
-### 4. GitHub Actions 自动构建全平台安装包
+### 4. GitHub Actions 自动构建安装包
 
-本仓库已内置 [`.github/workflows/release.yml`](.github/workflows/release.yml)。将代码推送到 GitHub 后，只需打一个版本标签即可自动为 **Windows / macOS (Apple Silicon & Intel) / Linux** 生成安装包草稿：
+本仓库已内置 [`.github/workflows/release.yml`](.github/workflows/release.yml)。将代码推送到 GitHub 后，只需打一个版本标签即可自动为 **Windows（`.exe` 安装版 / `.zip` 便携版）与 macOS（Apple Silicon & Intel `.dmg`）** 生成发布安装包：
 
 ```bash
 git tag v0.1.0

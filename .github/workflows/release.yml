@@ -16,13 +16,11 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
-            args: '--target aarch64-apple-darwin'
+            args: '--target aarch64-apple-darwin --bundles dmg,app'
           - platform: macos-latest
-            args: '--target x86_64-apple-darwin'
-          - platform: ubuntu-22.04
-            args: ''
+            args: '--target x86_64-apple-darwin --bundles dmg,app'
           - platform: windows-latest
-            args: ''
+            args: '--bundles nsis'
 
     runs-on: ${{ matrix.platform }}
 
@@ -40,12 +38,6 @@ jobs:
         with:
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
-      - name: Install Linux webkit dependencies
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
       - name: Install frontend dependencies
         run: npm ci
 
@@ -58,8 +50,22 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: 'Paperlight v__VERSION__'
-          releaseBody: 'Paperlight (轻笺) 跨平台安装包。支持应用内自动检测并一键更新重启。'
+          releaseBody: 'Paperlight (轻笺) Windows / macOS 安装包与便携版 ZIP。支持应用内自动检测并一键更新重启。'
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
           args: ${{ matrix.args }}
+
+      - name: Package and upload Windows portable ZIP
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ver = (Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
+          $stageDir = Join-Path $env:RUNNER_TEMP "paperlight-portable"
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+          Copy-Item "src-tauri/target/release/paperlight.exe" (Join-Path $stageDir "Paperlight.exe") -Force
+          $zipPath = Join-Path $env:RUNNER_TEMP "Paperlight_${ver}_windows_x64.zip"
+          Compress-Archive -Path (Join-Path $stageDir "Paperlight.exe") -DestinationPath $zipPath -Force
+          gh release upload "v$ver" "$zipPath" --clobber

@@ -12,11 +12,12 @@ Paperlight 基于 **Tauri v2 (Rust) + React + TypeScript** 构建，无需付费
   - 原生支持 **Mermaid 流程图**实时渲染与源码切换
   - 支持 GFM 表格、待办清单、代码高亮、大纲导航、专注模式与打字机模式
   - 支持导出独立 HTML 与打印/另存为 PDF
-- **Word & PDF 阅读（`.docx` / `.pdf`）**
+- **Word、PDF 与 PPT 演示文稿（`.docx` / `.pdf` / `.pptx` / `.ppt` / `.ppsx` / `.potx` / `.odp`）**
   - `.docx` 优雅排版阅读、自动提取标题大纲，并支持 **一键转为 Markdown 编辑**
   - `.pdf` 离线高清渲染、页码跳转与自由缩放
-- **表格与结构化数据（`.xlsx` / `.xls` / `.csv` / `.tsv` / `.json` / `.yaml` / `.yml`）**
-  - Excel / CSV 支持多工作表切换、搜索筛选、列排序、**双击单元格直接编辑**，以及导出 `.xlsx` / `.csv` / Markdown 表格
+  - `.pptx` / `.ppsx` / `.potx` / `.odp` / `.ppt` 原生离线解析，支持左侧缩略图导航、大纲联动、演讲者备注、搜索、转 Markdown 以及 **WPS 风格全屏放映（`F5` / `Shift+F5` / `B` 黑屏 / `W` 白屏）**
+- **表格与结构化数据（`.xlsx` / `.xls` / `.csv` / `.tsv` / `.ods` / `.json` / `.yaml` / `.yml`）**
+  - Excel / CSV 支持 **完整电子表格编辑**：拖拽框选区域、右下角填充柄智能拖拽（公式偏移 / 数字序列 / 日期与文本模式）、选区拖拽移动、行列宽拖拽调整、合并单元格、冻结首行、45+ 常用公式函数（`SUM`、`AVERAGE`、`IF`、`VLOOKUP`、`SUMIF` 等）与 `fx` 函数向导、加粗/斜体/颜色/背景/对齐/边框/货币百分比格式、查找替换、多工作表管理及带样式保存导出 `.xlsx` / `.csv` / Markdown
   - JSON / YAML 支持交互式折叠结构树、关键词过滤、实时语法校验、美化格式化与 JSON/YAML 互转
 - **纯文本、源代码、网页与电子书（`.txt` / `.html` / `.epub` / 常见编程语言）**
   - CodeMirror 6 语法高亮编辑器（支持 `Ctrl + F` 查找替换与自动换行）
@@ -24,16 +25,26 @@ Paperlight 基于 **Tauri v2 (Rust) + React + TypeScript** 构建，无需付费
   - EPUB 电子书阅读器，自动提取章节大纲并与纸感主题无缝同步
 - **四套精调纸感主题**：`素纸 Paper`、`明净 GitHub`、`古卷 Sepia`、`静夜 Night`，支持无衬线 / 衬线书卷 / 等宽字体与字号调节。
 
-## 常用快捷键
+## 常用快捷键（参考 WPS）
 
 | 快捷键 | 功能 |
 | --- | --- |
+| `Ctrl + N` / `Ctrl + Shift + N` | 新建文档（支持 MD / PPTX / XLSX / CSV / JSON / 代码等） |
+| `Ctrl + O` / `⌘ + O` | 打开本地文档（也支持直接拖拽文件到窗口） |
+| `Ctrl + S` / `⌘ + S` | 保存当前文档（含电子表格公式与格式） |
+| `F12` / `Ctrl + Shift + S` | 另存为当前文档 |
+| `Ctrl + W` / `Ctrl + F4` | 关闭当前文档标签页 |
+| `Ctrl + Tab` / `Ctrl + Shift + Tab` | 切换下一个 / 上一个打开的文档 |
+| `Ctrl + P` | 打印 / 另存为 PDF |
 | `Ctrl + K` / `⌘ + K` | 打开全局快捷命令面板 |
 | `Ctrl + /` / `⌘ + /` | 切换 Markdown 所见即所得 / 源码模式 |
 | `Ctrl + \` / `⌘ + \` | 展开 / 收起左侧边栏 |
-| `Ctrl + O` / `⌘ + O` | 打开本地文档（也支持直接拖拽文件到窗口） |
-| `Ctrl + S` / `⌘ + S` | 保存当前文档 |
-| `Ctrl + Shift + N` | 新建 Markdown 文档 |
+| `F5` / `Shift + F5` | PPT 从头开始放映 / 从当前页开始放映（`B` 黑屏、`W` 白屏、`Esc` 退出） |
+| `F2` / `Alt + =` / `Ctrl + D` / `Ctrl + R` | 表格进入编辑 / 自动求和 / 向下填充 / 向右填充 |
+| `Ctrl + B` / `I` / `U` / `5` | 表格加粗 / 斜体 / 下划线 / 删除线 |
+| `Ctrl + Shift + 1` / `4` / `5` | 表格数值 / 货币（¥）/ 百分比格式 |
+| `Ctrl + C/X/V` / `Ctrl + Shift + V` | 复制 / 剪切 / 粘贴（含公式引用偏移）/ 仅粘贴数值 |
+| `Ctrl + F` / `Ctrl + H` / `Ctrl + G` | 查找 / 查找替换 / 定位单元格（`Ctrl+PgUp/Dn` 切换工作表，`F4` 锁定引用） |
 
 ## 本地开发与打包
 

@@ -38,11 +38,14 @@ export async function openLocalFiles(): Promise<PaperlightDocument[]> {
           name: '所有支持文档',
           extensions: [
             'md', 'markdown', 'mdx', 'docx', 'pdf', 'epub',
-            'xlsx', 'xls', 'csv', 'tsv', 'json', 'yaml', 'yml',
+            'pptx', 'ppt', 'ppsx', 'potx', 'odp',
+            'xlsx', 'xls', 'csv', 'tsv', 'ods', 'json', 'yaml', 'yml',
             'html', 'htm', 'xml', 'txt', 'js', 'ts', 'tsx', 'jsx',
             'py', 'rs', 'go', 'java', 'c', 'cpp', 'css', 'sql', 'sh', 'toml',
           ],
         },
+        { name: '演示文稿 (PPT)', extensions: ['pptx', 'ppt', 'ppsx', 'potx', 'odp'] },
+        { name: '电子表格 (Excel)', extensions: ['xlsx', 'xls', 'csv', 'tsv', 'ods'] },
         { name: '所有文件', extensions: ['*'] },
       ],
     });

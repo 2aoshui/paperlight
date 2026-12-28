@@ -1,4 +1,5 @@
 import type { SampleFileDescriptor } from '../types/document';
+import { createSamplePptxBytes } from '../utils/pptxBuilder';
 import {
   DOCX_SAMPLE_B64,
   EPUB_SAMPLE_B64,
@@ -10,14 +11,15 @@ export const WELCOME_MARKDOWN = `# Paperlight 轻笺
 
 > **轻如纸笺，光洁通透。** 一款免费、开源、轻量化的跨平台全格式文档阅读与写作软件。
 
-Paperlight 致力于提供安静、纯粹、无干扰的桌面文档空间，将 **所见即所得（WYSIWYG）Markdown 写作** 与 **全格式本地文档阅读** 融为一体。
+Paperlight 致力于提供安静、纯粹、无干扰的桌面文档空间，将 **所见即所得（WYSIWYG）Markdown 写作** 与 **全格式本地文档阅读/编辑** 融为一体。
 
 ## 核心特性
 
 - [x] **沉浸式所见即所得写作**：实时渲染标题、表格、代码块、待办事项，按 \`Ctrl + /\` 一键切换源码视图
 - [x] **数学公式与图表**：原生支持 KaTeX 数学公式与 Mermaid 流程图，点击即可就地编辑
-- [x] **全格式文档直开**：拖拽或点击即可打开 \`.md\`、\`.docx\`、\`.pdf\`、\`.xlsx\`、\`.csv\`、\`.json\`、\`.yaml\`、\`.html\`、\`.epub\` 及常见源代码
-- [x] **专注与打字机模式**：淡化非当前段落，让思维始终停留在眼前这一行
+- [x] **全格式文档直开**：拖拽或点击即可打开 \`.md\`、\`.docx\`、\`.pdf\`、\`.pptx\`、\`.ppt\`、\`.odp\`、\`.xlsx\`、\`.xls\`、\`.csv\`、\`.json\`、\`.yaml\`、\`.html\`、\`.epub\` 及常见源代码
+- [x] **电子表格深度编辑**：支持单元格拖拽选区、填充柄智能序列/公式拖拽、选区拖拽移动、45+ 常用公式函数、富格式工具栏与样式保存
+- [x] **WPS 风格常用快捷键**：支持 \`F5\` / \`Shift+F5\` 放映 PPT、\`F2\` 编辑单元格、\`Alt+=\` 自动求和、\`Ctrl+D/R\` 填充、\`Ctrl+B/I/U\` 格式、\`F12\` 另存为与 \`Ctrl+W\` 关闭标签
 - [x] **完全免费开源**：基于 Tauri v2 + Rust 构建，安装包体积小巧，零订阅、零广告、纯本地离线运行
 
 ## 数学公式（KaTeX）
@@ -34,9 +36,9 @@ $$
 graph LR
   A[任意本地文档] --> B[Paperlight 轻笺]
   B --> C[Markdown 实时写作]
-  B --> D[Word / PDF / EPUB 阅读]
-  B --> E[Excel / CSV / JSON 编辑]
-  C --> F[导出 HTML / PDF / MD]
+  B --> D[Word / PDF / PPT / EPUB]
+  B --> E[Excel 公式与格式编辑]
+  C --> F[导出 HTML / PDF / XLSX]
 \`\`\`
 
 ## 格式支持一览
@@ -45,7 +47,8 @@ graph LR
 | --- | --- | --- |
 | Markdown | \`.md\`, \`.markdown\`, \`.mdx\` | 所见即所得、源码切换、大纲、KaTeX、Mermaid、导出 |
 | 办公文档 | \`.docx\`, \`.pdf\` | 优雅排版阅读、Word 一键转 Markdown 编辑、PDF 缩放翻页 |
-| 表格数据 | \`.xlsx\`, \`.xls\`, \`.csv\`, \`.tsv\` | 多工作表切换、搜索筛选、排序、双击单元格编辑与导出 |
+| 演示文稿 | \`.pptx\`, \`.ppt\`, \`.ppsx\`, \`.potx\`, \`.odp\` | 缩略图导航、演讲者备注、全屏放映（F5/Shift+F5）、转 Markdown |
+| 表格数据 | \`.xlsx\`, \`.xls\`, \`.csv\`, \`.tsv\`, \`.ods\` | 拖拽填充与移动、公式函数引擎、富格式编辑、多工作表与样式导出 |
 | 结构化配置 | \`.json\`, \`.yaml\`, \`.yml\` | 交互式折叠树、语法校验、格式化、JSON/YAML 互转 |
 | 代码与网页 | \`.txt\`, \`.html\`, \`.rs\`, \`.ts\`, \`.py\` 等 | CodeMirror 语法高亮、查找替换、HTML 分屏实时预览 |
 | 电子书 | \`.epub\` | 章节目录联动、纸感阅读主题、图片内嵌渲染 |
@@ -55,7 +58,7 @@ graph LR
 \`\`\`rust
 /// Paperlight — 轻量、安静、纯粹的文档空间
 fn main() {
-    let formats = ["Markdown", "Word", "PDF", "Excel", "JSON", "EPUB"];
+    let formats = ["Markdown", "Word", "PDF", "PPT", "Excel", "JSON", "EPUB"];
     println!("Paperlight 已就绪，支持 {} 大类文档格式。", formats.len());
 }
 \`\`\`
@@ -84,7 +87,7 @@ export const SAMPLE_JSON = `{
     "typewriterMode": false
   },
   "supportedFormats": [
-    "md", "docx", "pdf", "xlsx", "csv", "json", "yaml", "html", "epub", "code"
+    "md", "docx", "pdf", "pptx", "ppt", "odp", "xlsx", "csv", "json", "yaml", "html", "epub", "code"
   ]
 }
 `;
@@ -201,6 +204,24 @@ export const SAMPLE_FILES: SampleFileDescriptor[] = [
     inlineText: WELCOME_MARKDOWN,
   },
   {
+    id: 'sample:deck.pptx',
+    name: '产品演进概览.pptx',
+    category: 'PPT',
+    description: 'PPTX 幻灯片阅读、缩略图、备注与 F5 全屏放映',
+    format: 'presentation',
+    extension: 'pptx',
+    inlineBytes: createSamplePptxBytes,
+  },
+  {
+    id: 'sample:budget.xlsx',
+    name: '项目排期与预算.xlsx',
+    category: 'Excel',
+    description: '支持公式函数、格式工具栏、拖拽填充移动与保存',
+    format: 'spreadsheet',
+    extension: 'xlsx',
+    inlineBase64: XLSX_SAMPLE_B64,
+  },
+  {
     id: 'sample:plan.docx',
     name: '产品路线规划.docx',
     category: 'Word',
@@ -217,15 +238,6 @@ export const SAMPLE_FILES: SampleFileDescriptor[] = [
     format: 'pdf',
     extension: 'pdf',
     inlineBase64: PDF_SAMPLE_B64,
-  },
-  {
-    id: 'sample:budget.xlsx',
-    name: '项目排期与预算.xlsx',
-    category: 'Excel',
-    description: '多工作表表格、搜索排序、双击编辑与导出',
-    format: 'spreadsheet',
-    extension: 'xlsx',
-    inlineBase64: XLSX_SAMPLE_B64,
   },
   {
     id: 'sample:book.epub',

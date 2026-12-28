@@ -1,6 +1,7 @@
 import type { DocumentFormat } from '../types/document';
 
 const MARKDOWN_EXTS = new Set(['md', 'markdown', 'mdown', 'mkd', 'mdx']);
+const PRESENTATION_EXTS = new Set(['pptx', 'ppt', 'ppsx', 'potx', 'odp']);
 const SPREADSHEET_EXTS = new Set(['xlsx', 'xls', 'csv', 'tsv', 'ods']);
 const JSON_EXTS = new Set(['json', 'jsonc', 'geojson']);
 const YAML_EXTS = new Set(['yaml', 'yml']);
@@ -34,6 +35,7 @@ export function detectDocumentFormat(filename: string): DocumentFormat {
   if (MARKDOWN_EXTS.has(ext)) return 'markdown';
   if (ext === 'docx') return 'docx';
   if (ext === 'pdf') return 'pdf';
+  if (PRESENTATION_EXTS.has(ext)) return 'presentation';
   if (SPREADSHEET_EXTS.has(ext)) return 'spreadsheet';
   if (JSON_EXTS.has(ext)) return 'json';
   if (YAML_EXTS.has(ext)) return 'yaml';
@@ -44,7 +46,7 @@ export function detectDocumentFormat(filename: string): DocumentFormat {
 }
 
 export function isBinaryFormat(format: DocumentFormat, extension?: string): boolean {
-  if (format === 'docx' || format === 'pdf' || format === 'epub') return true;
+  if (format === 'docx' || format === 'pdf' || format === 'epub' || format === 'presentation') return true;
   if (format === 'spreadsheet') {
     const ext = (extension || '').toLowerCase();
     return ext === 'xlsx' || ext === 'xls' || ext === 'ods';
@@ -60,6 +62,8 @@ export function getFormatDisplayLabel(format: DocumentFormat, ext?: string): str
       return 'Word (.docx)';
     case 'pdf':
       return 'PDF 文档';
+    case 'presentation':
+      return ext ? `${ext.toUpperCase()} 演示文稿` : 'PPT 演示文稿';
     case 'spreadsheet':
       return ext ? ext.toUpperCase() + ' 表格' : '表格';
     case 'json':
@@ -85,6 +89,8 @@ export function getFormatBadge(format: DocumentFormat, ext?: string): string {
       return 'DOC';
     case 'pdf':
       return 'PDF';
+    case 'presentation':
+      return (ext || 'PPT').toUpperCase().slice(0, 4);
     case 'spreadsheet':
       return (ext || 'XLS').toUpperCase().slice(0, 4);
     case 'json':
@@ -106,7 +112,8 @@ export function getSupportedAcceptString(): string {
   return [
     '.md,.markdown,.mdx',
     '.docx,.pdf,.epub',
-    '.xlsx,.xls,.csv,.tsv',
+    '.pptx,.ppt,.ppsx,.potx,.odp',
+    '.xlsx,.xls,.csv,.tsv,.ods',
     '.json,.yaml,.yml',
     '.html,.htm,.xml,.svg',
     '.txt,.log,.ini,.toml,.env',

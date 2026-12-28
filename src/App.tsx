@@ -22,6 +22,7 @@ import {
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
+  Presentation,
   Printer,
   RefreshCw,
   Rows2,
@@ -45,6 +46,7 @@ import { HtmlViewer } from './components/viewers/HtmlViewer';
 import { BrandMark } from './components/BrandMark';
 import { MarkdownEditor } from './components/viewers/MarkdownEditor';
 import { PdfViewer } from './components/viewers/PdfViewer';
+import { PresentationViewer } from './components/viewers/PresentationViewer';
 import { SpreadsheetViewer } from './components/viewers/SpreadsheetViewer';
 import { StructuredDataViewer } from './components/viewers/StructuredDataViewer';
 import { TextCodeViewer } from './components/viewers/TextCodeViewer';
@@ -116,6 +118,8 @@ const THEMES: Array<{ id: ThemeId; name: string; swatch: string }> = [
 
 function FormatIcon({ format, size = 14 }: { format: DocumentFormat; size?: number }) {
   switch (format) {
+    case 'presentation':
+      return <Presentation size={size} />;
     case 'spreadsheet':
       return <FileSpreadsheet size={size} />;
     case 'epub':
@@ -318,6 +322,17 @@ export default function App() {
                   extension: sample.extension,
                   format: sample.format,
                   binaryContent: decodeBase64ToBytes(sample.inlineBase64),
+                  isDirty: false,
+                  isSample: true,
+                  lastModified: Date.now(),
+                });
+              } else if (sample.inlineBytes !== undefined) {
+                restored.push({
+                  id: sample.id,
+                  name: sample.name,
+                  extension: sample.extension,
+                  format: sample.format,
+                  binaryContent: sample.inlineBytes(),
                   isDirty: false,
                   isSample: true,
                   lastModified: Date.now(),
@@ -710,6 +725,22 @@ export default function App() {
               extension: sample.extension,
               format: sample.format,
               binaryContent: decodeBase64ToBytes(sample.inlineBase64),
+              isDirty: false,
+              isSample: true,
+              lastModified: Date.now(),
+            },
+          ]);
+          return;
+        }
+
+        if (sample.inlineBytes !== undefined) {
+          openOrFocusDocs([
+            {
+              id: sample.id,
+              name: sample.name,
+              extension: sample.extension,
+              format: sample.format,
+              binaryContent: sample.inlineBytes(),
               isDirty: false,
               isSample: true,
               lastModified: Date.now(),
@@ -1168,11 +1199,23 @@ export default function App() {
     );
   }, []);
 
-  const handleMarkDirty = useCallback((docId: string) => {
-    setDocs((prev) =>
-      prev.map((d) => (d.id === docId ? { ...d, isDirty: true, lastModified: Date.now() } : d))
-    );
-  }, []);
+  const handleSyncSpreadsheetContent = useCallback(
+    (docId: string, payload: { text?: string; binary?: Uint8Array; markDirty?: boolean }) => {
+      setDocs((prev) =>
+        prev.map((d) => {
+          if (d.id !== docId) return d;
+          return {
+            ...d,
+            textContent: payload.text !== undefined ? payload.text : d.textContent,
+            binaryContent: payload.binary !== undefined ? payload.binary : d.binaryContent,
+            isDirty: payload.markDirty ? true : d.isDirty,
+            lastModified: Date.now(),
+          };
+        })
+      );
+    },
+    []
+  );
 
   const handleConvertToMarkdown = useCallback(
     (title: string, markdown: string) => {
@@ -1192,30 +1235,63 @@ export default function App() {
     [openOrFocusDocs, notify]
   );
 
-  // Global keyboard shortcuts
+  // Global keyboard shortcuts (WPS Office compatible)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
+
+      // F12: Save As (classic WPS / Office shortcut)
+      if (e.key === 'F12' && !mod && !e.altKey) {
+        if (activeDoc) {
+          e.preventDefault();
+          handleSaveDoc(activeDoc, true);
+        }
+        return;
+      }
+
       if (!mod) return;
 
-      if (e.key.toLowerCase() === 'k') {
+      const key = e.key.toLowerCase();
+      if (key === 'k') {
         e.preventDefault();
         setPaletteOpen((v) => !v);
       } else if (e.key === ',') {
         e.preventDefault();
         setSettingsOpen((v) => !v);
-      } else if (e.key.toLowerCase() === 's') {
+      } else if (key === 's' && e.shiftKey) {
+        e.preventDefault();
+        if (activeDoc) handleSaveDoc(activeDoc, true);
+      } else if (key === 's') {
         e.preventDefault();
         handleSaveCurrent();
-      } else if (e.key.toLowerCase() === 'o') {
+      } else if (key === 'o') {
         e.preventDefault();
         handleOpenFiles();
-      } else if (e.key.toLowerCase() === 'n' && e.shiftKey) {
+      } else if (key === 'n') {
         e.preventDefault();
         setNewFileModalOpen(true);
-      } else if (e.key === '/') {
+      } else if (key === 'w' || e.key === 'F4') {
+        if (activeDocId) {
+          e.preventDefault();
+          handleCloseDoc(activeDocId);
+        }
+      } else if (e.key === 'Tab' && docs.length > 1) {
         e.preventDefault();
-        setSourceMode((v) => !v);
+        const curIdx = docs.findIndex((d) => d.id === activeDocId);
+        if (curIdx >= 0) {
+          const nextIdx = e.shiftKey
+            ? (curIdx - 1 + docs.length) % docs.length
+            : (curIdx + 1) % docs.length;
+          setActiveDocId(docs[nextIdx].id);
+        }
+      } else if (key === 'p') {
+        e.preventDefault();
+        window.print();
+      } else if (e.key === '/') {
+        if (activeDoc?.format === 'markdown') {
+          e.preventDefault();
+          setSourceMode((v) => !v);
+        }
       } else if (e.key === '\\') {
         e.preventDefault();
         setSidebarOpen((v) => !v);
@@ -1223,7 +1299,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSaveCurrent, handleOpenFiles]);
+  }, [activeDoc, activeDocId, docs, handleCloseDoc, handleOpenFiles, handleSaveCurrent, handleSaveDoc]);
 
   // Global drag & drop support
   const onDragEnter = (e: React.DragEvent) => {
@@ -1261,14 +1337,14 @@ export default function App() {
       {
         id: 'act-new',
         category: '文档',
-        label: '新建文档（选择文件类型：MD / XLSX / CSV / JSON / 代码等）',
-        shortcut: 'Ctrl+Shift+N',
+        label: '新建文档（MD / PPTX / XLSX / CSV / JSON / 代码等）',
+        shortcut: 'Ctrl+N',
         run: () => setNewFileModalOpen(true),
       },
       {
         id: 'act-open',
         category: '文档',
-        label: '打开本地文件（支持 MD / DOCX / PDF / XLSX / EPUB / 代码）',
+        label: '打开本地文件（支持 MD / DOCX / PDF / PPT / XLSX / EPUB / 代码）',
         shortcut: 'Ctrl+O',
         run: handleOpenFiles,
       },
@@ -1280,9 +1356,34 @@ export default function App() {
         run: handleSaveCurrent,
       },
       {
+        id: 'act-save-as',
+        category: '文档',
+        label: '另存为当前文档',
+        shortcut: 'F12',
+        run: () => {
+          if (activeDoc) handleSaveDoc(activeDoc, true);
+        },
+      },
+      {
+        id: 'act-close-tab',
+        category: '文档',
+        label: '关闭当前文档标签页',
+        shortcut: 'Ctrl+W',
+        run: () => {
+          if (activeDocId) handleCloseDoc(activeDocId);
+        },
+      },
+      {
+        id: 'act-print',
+        category: '文档',
+        label: '打印 / 另存为 PDF',
+        shortcut: 'Ctrl+P',
+        run: () => window.print(),
+      },
+      {
         id: 'act-settings',
         category: '系统',
-        label: '打开偏好设置',
+        label: '打开偏好设置与快捷键一览',
         shortcut: 'Ctrl+,',
         run: () => setSettingsOpen(true),
       },
@@ -1339,8 +1440,12 @@ export default function App() {
     ];
     return base;
   }, [
+    activeDoc,
+    activeDocId,
+    handleCloseDoc,
     handleOpenFiles,
     handleSaveCurrent,
+    handleSaveDoc,
     handleOpenSample,
     sourceMode,
     sidebarOpen,
@@ -1526,7 +1631,7 @@ export default function App() {
               <span style={{ fontSize: 12 }}>打开</span>
             </button>
 
-            {activeDoc && activeDoc.textContent !== undefined && (
+            {activeDoc && (activeDoc.textContent !== undefined || activeDoc.format === 'spreadsheet') && (
               <button
                 type="button"
                 className="pl-icon-btn"
@@ -1555,7 +1660,7 @@ export default function App() {
                 {exportOpen && (
                   <div className="pl-popover">
                     <div className="pl-popover-label">导出当前文档</div>
-                    {activeDoc.textContent !== undefined && (
+                    {(activeDoc.textContent !== undefined || activeDoc.format === 'spreadsheet') && (
                       <button
                         type="button"
                         className="pl-popover-item"
@@ -2076,7 +2181,7 @@ export default function App() {
                   <div className="pl-outline-empty">
                     当前文档没有可提取的目录大纲。
                     <br />
-                    在 Markdown 中使用 <code># 标题</code>，或打开 Word / PDF / EPUB 即可自动生成大纲。
+                    在 Markdown 中使用 <code># 标题</code>，或打开 Word / PDF / PPT / Excel / EPUB 即可自动生成大纲。
                   </div>
                 ) : (
                   <div className="pl-outline-list">
@@ -2103,7 +2208,7 @@ export default function App() {
               type="button"
               className="pl-sidebar-primary-btn"
               onClick={() => setNewFileModalOpen(true)}
-              title="新建文档（选择文件类型）"
+              title="新建文档（选择文件类型，Ctrl+N）"
             >
               <FilePlus2 size={13} />
               新建
@@ -2136,7 +2241,7 @@ export default function App() {
                   </div>
                 </div>
                 <p className="pl-welcome-lead">
-                  轻如纸笺，光洁通透。专注于安静、纯粹的本地文档阅读与写作——直接将电脑里的 Markdown、Word、PDF、Excel、CSV、JSON、YAML、HTML、EPUB 或源代码文件拖入此窗口即可打开。
+                  轻如纸笺，光洁通透。专注于安静、纯粹的本地文档阅读与写作——直接将电脑里的 Markdown、Word、PDF、PPT、Excel、CSV、JSON、YAML、HTML、EPUB 或源代码文件拖入此窗口即可打开。
                 </p>
 
                 <div className="pl-welcome-actions">
@@ -2216,6 +2321,17 @@ export default function App() {
                   onStatsChange={setStats}
                   scrollToPage={scrollTarget?.index}
                 />
+              ) : activeDoc.format === 'presentation' && activeDoc.binaryContent ? (
+                <PresentationViewer
+                  key={activeDoc.id}
+                  name={activeDoc.name}
+                  extension={activeDoc.extension}
+                  binary={activeDoc.binaryContent}
+                  onOutlineChange={setOutline}
+                  onStatsChange={setStats}
+                  onConvertToMarkdown={handleConvertToMarkdown}
+                  scrollToSlide={scrollTarget?.index}
+                />
               ) : activeDoc.format === 'spreadsheet' ? (
                 <SpreadsheetViewer
                   key={activeDoc.id}
@@ -2223,10 +2339,12 @@ export default function App() {
                   extension={activeDoc.extension}
                   textContent={activeDoc.textContent}
                   binaryContent={activeDoc.binaryContent}
-                  onDirtyChange={() => handleMarkDirty(activeDoc.id)}
+                  onContentSync={(payload) => handleSyncSpreadsheetContent(activeDoc.id, payload)}
                   onOutlineChange={setOutline}
                   onStatsChange={setStats}
                   onConvertToMarkdown={handleConvertToMarkdown}
+                  onNotify={notify}
+                  selectedSheetIndex={scrollTarget?.index}
                 />
               ) : activeDoc.format === 'json' || activeDoc.format === 'yaml' ? (
                 <StructuredDataViewer
@@ -2343,7 +2461,7 @@ export default function App() {
             <Upload size={36} style={{ color: 'var(--accent)' }} />
             <h3>松开即可在 Paperlight 中打开</h3>
             <p>
-              支持 Markdown (.md)、Word (.docx)、PDF、Excel (.xlsx/.csv)、EPUB、JSON、YAML、HTML 与各类代码文件
+              支持 Markdown (.md)、Word (.docx)、PDF、PPT (.pptx/.ppt/.odp)、Excel (.xlsx/.xls/.csv)、EPUB、JSON、YAML、HTML 与各类代码文件
             </p>
           </div>
         </div>

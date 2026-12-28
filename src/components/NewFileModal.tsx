@@ -1,4 +1,4 @@
-import { FileCode2, FilePlus2, FileSpreadsheet, FileText, X } from 'lucide-react';
+import { FileCode2, FilePlus2, FileSpreadsheet, FileText, Presentation, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { NEW_FILE_TEMPLATES, type FileTemplateOption } from '../utils/fileTemplates';
 
@@ -9,6 +9,7 @@ interface NewFileModalProps {
 }
 
 function TemplateIcon({ category }: { category: FileTemplateOption['category'] }) {
+  if (category === 'presentation') return <Presentation size={15} />;
   if (category === 'data') return <FileSpreadsheet size={15} />;
   if (category === 'code') return <FileCode2 size={15} />;
   return <FileText size={15} />;
@@ -51,7 +52,7 @@ export function NewFileModal({ open, onClose, onCreate }: NewFileModalProps) {
             <input
               ref={inputRef}
               className="pl-dialog-input"
-              placeholder="输入文件名与后缀（如 会议纪要.md、数据.csv），回车新建"
+              placeholder="输入文件名与后缀（如 汇报.pptx、预算.xlsx、笔记.md），回车新建"
               value={customName}
               onChange={(e) => setCustomName(e.target.value)}
               onKeyDown={(e) => {

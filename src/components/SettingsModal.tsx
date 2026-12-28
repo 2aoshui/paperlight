@@ -267,7 +267,43 @@ export function SettingsModal({
             </div>
           </section>
 
-          {/* Section 4: Version & Updates */}
+          {/* Section 4: WPS Keyboard Shortcuts Reference */}
+          <section className="pl-settings-section">
+            <div className="pl-settings-section-title">常用快捷键（参考 WPS）</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px 14px', fontSize: 12 }}>
+              {[
+                ['新建 / 打开文档', 'Ctrl+N / Ctrl+O'],
+                ['保存 / 另存为', 'Ctrl+S / F12'],
+                ['关闭标签 / 切换标签', 'Ctrl+W / Ctrl+Tab'],
+                ['打印 / 导出 PDF', 'Ctrl+P'],
+                ['PPT 从头 / 当前页放映', 'F5 / Shift+F5'],
+                ['PPT 放映黑屏 / 白屏', 'B / W'],
+                ['表格编辑 / 自动求和', 'F2 / Alt+='],
+                ['表格加粗 / 斜体 / 下划线', 'Ctrl+B / I / U'],
+                ['表格向下 / 向右填充', 'Ctrl+D / Ctrl+R'],
+                ['表格仅粘贴数值 / 查找替换', 'Ctrl+Shift+V / Ctrl+H'],
+                ['表格跳转定位 / 切换工作表', 'Ctrl+G / Ctrl+PgUp/Dn'],
+                ['表格快速日期 / 锁定引用', 'Ctrl+; / F4'],
+              ].map(([label, keys]) => (
+                <div
+                  key={label}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '4px 0',
+                    borderBottom: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
+                  <span className="pl-kbd">{keys}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* Section 5: Version & Updates */}
           <section className="pl-settings-section" style={{ marginBottom: 0 }}>
             <div className="pl-settings-section-title">软件版本与在线更新</div>
             <div className="pl-settings-row">

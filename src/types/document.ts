@@ -2,6 +2,7 @@ export type DocumentFormat =
   | 'markdown'
   | 'docx'
   | 'pdf'
+  | 'presentation'
   | 'spreadsheet'
   | 'json'
   | 'yaml'
@@ -72,4 +73,5 @@ export interface SampleFileDescriptor {
   url?: string;
   inlineText?: string;
   inlineBase64?: string;
+  inlineBytes?: () => Uint8Array;
 }

@@ -1,6 +1,6 @@
 import { isTauriRuntime } from './fileService';
 
-export const APP_VERSION = '0.2.5';
+export const APP_VERSION = '0.3.0';
 export const RELEASES_URL = 'https://github.com/2aoshui/paperlight/releases';
 
 export interface UpdateProgress {

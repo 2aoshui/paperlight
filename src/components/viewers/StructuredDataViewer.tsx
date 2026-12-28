@@ -16,7 +16,8 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DocumentStats, OutlineItem } from '../../types/document';
 import { computeTextStats } from '../../utils/formatDetector';
-import { CodeEditor, type CodeEditorHandle } from './CodeEditor';
+import { parseStructuredContent } from '../../utils/structuredDiagnostics';
+import { CodeEditor, type CodeEditorDiagnostic, type CodeEditorHandle } from './CodeEditor';
 
 interface StructuredDataViewerProps {
   format: 'json' | 'yaml';
@@ -171,23 +172,22 @@ export function StructuredDataViewer({
 
   const isEmpty = content.trim().length === 0;
 
-  const parsed = useMemo(() => {
-    if (isEmpty) {
-      return { data: null, error: '' };
-    }
-    try {
-      const data = format === 'json' ? JSON.parse(content) : yaml.load(content);
-      return { data, error: '' };
-    } catch (err) {
-      return { data: null, error: err instanceof Error ? err.message : '语法解析失败' };
-    }
-  }, [content, format, isEmpty]);
+  const parsed = useMemo(() => parseStructuredContent(format, content), [content, format]);
+
+  const diagnostics = useMemo<CodeEditorDiagnostic[]>(
+    () => (parsed.diagnostic ? [parsed.diagnostic] : []),
+    [parsed.diagnostic]
+  );
+
+  const hasError = Boolean(parsed.diagnostic);
 
   useEffect(() => {
     const s = computeTextStats(content);
     const statusLabel = isEmpty
       ? `${format.toUpperCase()} · 空白（直接粘贴内容即可格式化与校验）`
-      : `${format.toUpperCase()} ${parsed.error ? '· 语法错误' : '· 有效'}`;
+      : parsed.diagnostic
+        ? `${format.toUpperCase()} · 第 ${parsed.diagnostic.line} 行语法异常`
+        : `${format.toUpperCase()} · 有效`;
     onStatsChange({
       label: statusLabel,
       lines: s.lines,
@@ -209,7 +209,7 @@ export function StructuredDataViewer({
   }, [content, format, isEmpty, parsed, onOutlineChange, onStatsChange]);
 
   const handleFormat = () => {
-    if (isEmpty || parsed.error) return;
+    if (isEmpty || hasError) return;
     if (format === 'json') {
       onChange(JSON.stringify(parsed.data, null, 2) + '\n');
     } else {
@@ -219,13 +219,13 @@ export function StructuredDataViewer({
   };
 
   const handleMinify = () => {
-    if (format !== 'json' || isEmpty || parsed.error) return;
+    if (format !== 'json' || isEmpty || hasError) return;
     onChange(JSON.stringify(parsed.data));
     onNotify('已压缩为单行 JSON');
   };
 
   const handleSortKeys = () => {
-    if (isEmpty || parsed.error) return;
+    if (isEmpty || hasError) return;
     const sorted = sortKeysDeep(parsed.data);
     if (format === 'json') {
       onChange(JSON.stringify(sorted, null, 2) + '\n');
@@ -239,7 +239,7 @@ export function StructuredDataViewer({
     if (format !== 'json' || isEmpty) return;
     const trimmed = content.trim();
     // Case 1: Content is a JSON-encoded string literal like "{\"a\":1}" -> unescape & format
-    if (!parsed.error && typeof parsed.data === 'string') {
+    if (!hasError && typeof parsed.data === 'string') {
       try {
         const inner = JSON.parse(parsed.data);
         onChange(JSON.stringify(inner, null, 2) + '\n');
@@ -262,7 +262,7 @@ export function StructuredDataViewer({
       }
     }
     // Case 3: Valid JSON object/array -> escape into a compact JSON string literal
-    if (!parsed.error) {
+    if (!hasError) {
       onChange(JSON.stringify(JSON.stringify(parsed.data)));
       onNotify('已转义为 JSON 字符串');
     }
@@ -271,14 +271,14 @@ export function StructuredDataViewer({
   const handleFindReplace = () => {
     if (viewMode !== 'code') {
       setViewMode('code');
-      requestAnimationFrame(() => editorRef.current?.openFindReplace());
+      requestAnimationFrame(() => editorRef.current?.openFindReplace(true));
       return;
     }
-    editorRef.current?.openFindReplace();
+    editorRef.current?.openFindReplace(true);
   };
 
   const handleConvertCopy = () => {
-    if (isEmpty || parsed.error) return;
+    if (isEmpty || hasError) return;
     const converted =
       format === 'json'
         ? yaml.dump(parsed.data, { indent: 2 })
@@ -287,7 +287,7 @@ export function StructuredDataViewer({
     onNotify(format === 'json' ? '已转换为 YAML 并复制到剪贴板' : '已转换为 JSON 并复制到剪贴板');
   };
 
-  const canTransform = !isEmpty && !parsed.error;
+  const canTransform = !isEmpty && !hasError;
 
   return (
     <div className="pl-viewer-container">
@@ -306,8 +306,14 @@ export function StructuredDataViewer({
               type="button"
               className={`pl-segmented-btn ${viewMode === 'tree' ? 'is-active' : ''}`}
               onClick={() => setViewMode('tree')}
-              disabled={isEmpty || Boolean(parsed.error)}
-              title={isEmpty ? '粘贴有效内容后可查看结构树' : '可视化折叠结构树'}
+              disabled={isEmpty || hasError}
+              title={
+                isEmpty
+                  ? '粘贴有效内容后可查看结构树'
+                  : hasError
+                    ? '修正红色标记处的语法异常后可切换结构树'
+                    : '可视化折叠结构树'
+              }
             >
               <GitFork size={13} />
               结构树
@@ -378,7 +384,7 @@ export function StructuredDataViewer({
             type="button"
             className="pl-pill-btn"
             onClick={handleFindReplace}
-            title="查找与全局替换 (Ctrl+F)"
+            title="查找与全局替换 (Ctrl+F / Ctrl+H)"
           >
             <Search size={13} />
             查找替换
@@ -425,36 +431,59 @@ export function StructuredDataViewer({
         </div>
       </div>
 
-      {!isEmpty && parsed.error && (
-        <div className="pl-banner is-error">解析错误：{parsed.error}</div>
-      )}
-
-      {viewMode === 'tree' && canTransform ? (
-        <div className="pl-tree-scroll">
-          <JsonTreeNode
-            value={parsed.data}
-            path="$"
-            depth={0}
-            filter={filter}
-            onCopy={(txt) => {
-              navigator.clipboard?.writeText(txt);
-              onNotify('已复制到剪贴板');
-            }}
+      <div className="pl-structured-stage">
+        {viewMode === 'tree' && canTransform ? (
+          <div className="pl-tree-scroll">
+            <JsonTreeNode
+              value={parsed.data}
+              path="$"
+              depth={0}
+              filter={filter}
+              onCopy={(txt) => {
+                navigator.clipboard?.writeText(txt);
+                onNotify('已复制到剪贴板');
+              }}
+            />
+          </div>
+        ) : (
+          <CodeEditor
+            ref={editorRef}
+            value={content}
+            extension={format}
+            diagnostics={diagnostics}
+            placeholder={
+              format === 'json'
+                ? '直接在此粘贴或输入 JSON 内容… 支持格式化、压缩一行、转义/去转义、键排序、全局查找替换与结构树视图'
+                : '直接在此粘贴或输入 YAML 内容… 支持语法校验、格式化、键排序、查找替换与结构树视图'
+            }
+            onChange={onChange}
           />
-        </div>
-      ) : (
-        <CodeEditor
-          ref={editorRef}
-          value={content}
-          extension={format}
-          placeholder={
-            format === 'json'
-              ? '直接在此粘贴或输入 JSON 内容… 支持格式化、压缩一行、转义/去转义、键排序、全局查找替换与结构树视图'
-              : '直接在此粘贴或输入 YAML 内容… 支持语法校验、格式化、键排序、查找替换与结构树视图'
-          }
-          onChange={onChange}
-        />
-      )}
+        )}
+
+        {!isEmpty && parsed.diagnostic && (
+          <button
+            type="button"
+            className="pl-editor-error-chip"
+            title={`${parsed.diagnostic.message}\n点击定位到第 ${parsed.diagnostic.line} 行第 ${parsed.diagnostic.col} 列`}
+            onClick={() => {
+              if (viewMode !== 'code') {
+                setViewMode('code');
+                requestAnimationFrame(() =>
+                  editorRef.current?.jumpToPosition(parsed.diagnostic!.from)
+                );
+              } else {
+                editorRef.current?.jumpToPosition(parsed.diagnostic!.from);
+              }
+            }}
+          >
+            <span className="pl-editor-error-dot" />
+            <span className="pl-editor-error-loc">
+              第 {parsed.diagnostic.line} 行:{parsed.diagnostic.col}
+            </span>
+            <span className="pl-editor-error-text">{parsed.diagnostic.shortMessage}</span>
+          </button>
+        )}
+      </div>
     </div>
   );
 }

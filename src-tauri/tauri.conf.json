@@ -51,7 +51,7 @@
         "uninstallerIcon": "installer/uninstaller.ico",
         "sidebarImage": "installer/nsis-sidebar.bmp",
         "headerImage": "installer/nsis-header.bmp",
-        "uninstallerHeaderImage": "installer/nsis-header.bmp",
+        "uninstallerHeaderImage": "installer/uninstall-header.bmp",
         "installMode": "currentUser",
         "languages": [
           "SimpChinese",

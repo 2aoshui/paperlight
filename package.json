@@ -7,6 +7,7 @@
   "type": "module",
   "scripts": {
     "prepare:pdf": "node scripts/copy-pdf-assets.mjs",
+    "icons": "node scripts/build-icons.mjs",
     "dev": "node scripts/copy-pdf-assets.mjs && vite",
     "build": "node scripts/copy-pdf-assets.mjs && tsc -b && vite build",
     "lint": "oxlint",
@@ -26,6 +27,8 @@
     "@codemirror/lang-sql": "^6.10.0",
     "@codemirror/lang-xml": "^6.1.0",
     "@codemirror/lang-yaml": "^6.1.4",
+    "@codemirror/language": "^6.13.1",
+    "@lezer/highlight": "^1.2.5",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-fs": "^2.8.0",
@@ -63,6 +66,7 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "@tauri-apps/cli": "^2.13.1",
     "@types/js-yaml": "^4.0.9",
     "@types/katex": "^0.16.8",

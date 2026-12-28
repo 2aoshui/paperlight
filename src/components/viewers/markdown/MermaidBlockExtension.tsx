@@ -1,11 +1,13 @@
 import { Node, mergeAttributes } from '@tiptap/core';
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
 import mermaid from 'mermaid';
-import { useEffect, useId, useState } from 'react';
+import { useContext, useEffect, useId, useState } from 'react';
+import { DarkModeContext } from '../../../themes';
 
 let mermaidCounter = 0;
 
 function MermaidBlockComponent({ node, updateAttributes }: NodeViewProps) {
+  const isDark = useContext(DarkModeContext);
   const code = (node.attrs.code as string) || '';
   const [editing, setEditing] = useState(!code.trim());
   const [draft, setDraft] = useState(code);
@@ -26,7 +28,6 @@ function MermaidBlockComponent({ node, updateAttributes }: NodeViewProps) {
         return;
       }
       try {
-        const isDark = document.documentElement.getAttribute('data-theme') === 'night';
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: 'loose',
@@ -51,7 +52,7 @@ function MermaidBlockComponent({ node, updateAttributes }: NodeViewProps) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [draft, reactId]);
+  }, [draft, reactId, isDark]);
 
   return (
     <NodeViewWrapper className="pl-mermaid-block" contentEditable={false}>

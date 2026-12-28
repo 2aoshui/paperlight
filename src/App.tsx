@@ -18,6 +18,7 @@ import {
   Folder,
   FolderOpen,
   ListTree,
+  Moon,
   MoveHorizontal,
   Palette,
   PanelLeftClose,
@@ -28,16 +29,18 @@ import {
   Rows2,
   Save,
   Settings,
+  Sun,
   Type,
   Upload,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CommandPalette, type PaletteAction } from './components/CommandPalette';
 import { ContextMenu, type ContextMenuItem } from './components/ContextMenu';
 import { NewFileModal } from './components/NewFileModal';
 import { RenameModal } from './components/RenameModal';
 import { SettingsModal } from './components/SettingsModal';
+import { ThemePicker } from './components/ThemePicker';
 import { UpdateModal } from './components/UpdateModal';
 import { ViewerErrorBoundary } from './components/ViewerErrorBoundary';
 import { DocxViewer } from './components/viewers/DocxViewer';
@@ -69,6 +72,7 @@ import {
   getCurrentAppVersion,
   type AppUpdateCheckResult,
 } from './services/updaterService';
+import { DarkModeContext, THEMES } from './themes';
 import type {
   DocumentFormat,
   DocumentStats,
@@ -76,7 +80,6 @@ import type {
   OutlineItem,
   PaperlightDocument,
   SampleFileDescriptor,
-  ThemeId,
   WorkspaceFileEntry,
 } from './types/document';
 import { createNewDocumentByType } from './utils/fileTemplates';
@@ -108,13 +111,6 @@ interface PersistedSession {
 }
 
 const SESSION_STORAGE_KEY = 'pl_session_v1';
-
-const THEMES: Array<{ id: ThemeId; name: string; swatch: string }> = [
-  { id: 'paper', name: '素纸 Paper', swatch: '#faf9f5' },
-  { id: 'github', name: '明净 GitHub', swatch: '#ffffff' },
-  { id: 'sepia', name: '古卷 Sepia', swatch: '#f5eedc' },
-  { id: 'night', name: '静夜 Night', swatch: '#17181a' },
-];
 
 function FormatIcon({ format, size = 14 }: { format: DocumentFormat; size?: number }) {
   switch (format) {
@@ -152,8 +148,8 @@ export default function App() {
   // UI state
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarTab, setSidebarTab] = useState<'files' | 'outline'>('files');
-  const [theme, setTheme] = useState<ThemeId>(
-    () => (localStorage.getItem('pl_theme') as ThemeId) || 'paper'
+  const [theme, setTheme] = useState(
+    () => THEMES.find((item) => item.id === document.documentElement.dataset.theme) ?? THEMES[0]
   );
   const [fontMode, setFontMode] = useState<FontFamilyMode>(
     () => (localStorage.getItem('pl_font') as FontFamilyMode) || 'sans'
@@ -424,18 +420,21 @@ export default function App() {
     }
   }, [docs, activeDocId, folderPath, restoreSession, sessionReady]);
 
-  // Apply theme, font family, and font size to <html> + sync Tauri native window theme
+  // Keep the document palette in sync with the viewer context before paint.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = theme.id;
+    root.dataset.mode = theme.mode;
+    localStorage.setItem('pl_theme', theme.id);
+  }, [theme]);
+
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('pl_theme', theme);
     if (isTauri) {
       import('@tauri-apps/api/window')
-        .then(({ getCurrentWindow }) =>
-          getCurrentWindow().setTheme(theme === 'night' ? 'dark' : 'light')
-        )
+        .then(({ getCurrentWindow }) => getCurrentWindow().setTheme(theme.mode))
         .catch(() => {});
     }
-  }, [theme, isTauri]);
+  }, [theme.mode, isTauri]);
 
   useEffect(() => {
     localStorage.setItem('pl_tab_layout', tabLayout);
@@ -1429,7 +1428,7 @@ export default function App() {
         id: `theme-${t.id}`,
         category: '主题',
         label: `切换主题：${t.name}`,
-        run: () => setTheme(t.id),
+        run: () => setTheme(t),
       })),
       ...SAMPLE_FILES.map((s) => ({
         id: `sample-${s.id}`,
@@ -1494,7 +1493,7 @@ export default function App() {
     );
   };
 
-  return (
+  const shell = (
     <div
       className="pl-shell"
       onDragEnter={onDragEnter}
@@ -1714,7 +1713,16 @@ export default function App() {
             )}
 
             {/* Appearance & Theme Popover */}
-            <div className="pl-popover-anchor" onClick={(e) => e.stopPropagation()}>
+            <div
+              className="pl-popover-anchor"
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (appearanceOpen && e.key === 'Escape') {
+                  setAppearanceOpen(false);
+                  e.currentTarget.querySelector('button')?.focus();
+                }
+              }}
+            >
               <button
                 type="button"
                 className={`pl-icon-btn ${appearanceOpen ? 'is-active' : ''}`}
@@ -1723,96 +1731,87 @@ export default function App() {
                   setExportOpen(false);
                 }}
                 title="主题与排版设置"
+                aria-label="主题与排版设置"
+                aria-expanded={appearanceOpen}
               >
                 <Palette size={15} />
               </button>
 
               {appearanceOpen && (
-                <div className="pl-popover" style={{ minWidth: 268 }}>
-                  <div className="pl-popover-label">纸感主题</div>
-                  {THEMES.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      className={`pl-popover-item ${theme === t.id ? 'is-selected' : ''}`}
-                      onClick={() => setTheme(t.id)}
-                    >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                        <span className="pl-theme-dot" style={{ background: t.swatch }} />
-                        {t.name}
-                      </span>
-                      {theme === t.id && <Check size={14} />}
-                    </button>
-                  ))}
+                <div className="pl-popover pl-appearance-popover">
+                  <div className="pl-popover-label pl-theme-heading">
+                    纸感主题
+                    <span>
+                      {theme.mode === 'dark' ? <Moon size={13} /> : <Sun size={13} />}
+                      {theme.name}
+                    </span>
+                  </div>
+                  <ThemePicker theme={theme} onChange={setTheme} compact />
 
                   <div className="pl-popover-divider" />
-                  <div className="pl-popover-label">顶部标签栏</div>
-                  <div style={{ display: 'flex', gap: 4, padding: '2px 4px 6px' }}>
-                    <button
-                      type="button"
-                      className={`pl-pill-btn ${tabLayout === 'scroll' ? 'is-active' : ''}`}
-                      style={{ flex: 1, justifyContent: 'center' }}
-                      onClick={() => setTabLayout('scroll')}
-                    >
-                      单行滑动
-                    </button>
-                    <button
-                      type="button"
-                      className={`pl-pill-btn ${tabLayout === 'wrap' ? 'is-active' : ''}`}
-                      style={{ flex: 1, justifyContent: 'center' }}
-                      onClick={() => setTabLayout('wrap')}
-                    >
-                      多行排列
-                    </button>
-                  </div>
-
-                  <div className="pl-popover-label">正文字体</div>
-                  <div style={{ display: 'flex', gap: 4, padding: '2px 4px 6px' }}>
-                    {(
-                      [
-                        ['sans', '无衬线'],
-                        ['serif', '衬线书卷'],
-                        ['mono', '等宽'],
-                      ] as Array<[FontFamilyMode, string]>
-                    ).map(([id, label]) => (
+                  <div className="pl-appearance-controls">
+                    <div className="pl-popover-label">顶部标签栏</div>
+                    <div className="pl-appearance-options">
                       <button
-                        key={id}
                         type="button"
-                        className={`pl-pill-btn ${fontMode === id ? 'is-active' : ''}`}
-                        style={{ flex: 1, justifyContent: 'center' }}
-                        onClick={() => setFontMode(id)}
+                        className={`pl-pill-btn ${tabLayout === 'scroll' ? 'is-active' : ''}`}
+                        onClick={() => setTabLayout('scroll')}
                       >
-                        {label}
+                        单行滑动
                       </button>
-                    ))}
-                  </div>
+                      <button
+                        type="button"
+                        className={`pl-pill-btn ${tabLayout === 'wrap' ? 'is-active' : ''}`}
+                        onClick={() => setTabLayout('wrap')}
+                      >
+                        多行排列
+                      </button>
+                    </div>
 
-                  <div className="pl-popover-label">字号 ({fontSize}px)</div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '2px 4px 6px' }}>
-                    <button
-                      type="button"
-                      className="pl-pill-btn"
-                      style={{ flex: 1, justifyContent: 'center' }}
-                      onClick={() => setFontSize((s) => Math.max(13, s - 1))}
-                    >
-                      A-
-                    </button>
-                    <button
-                      type="button"
-                      className="pl-pill-btn"
-                      style={{ flex: 1, justifyContent: 'center' }}
-                      onClick={() => setFontSize(16)}
-                    >
-                      默认
-                    </button>
-                    <button
-                      type="button"
-                      className="pl-pill-btn"
-                      style={{ flex: 1, justifyContent: 'center' }}
-                      onClick={() => setFontSize((s) => Math.min(22, s + 1))}
-                    >
-                      A+
-                    </button>
+                    <div className="pl-popover-label">正文字体</div>
+                    <div className="pl-appearance-options">
+                      {(
+                        [
+                          ['sans', '无衬线'],
+                          ['serif', '衬线书卷'],
+                          ['mono', '等宽'],
+                        ] as Array<[FontFamilyMode, string]>
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`pl-pill-btn ${fontMode === id ? 'is-active' : ''}`}
+                          onClick={() => setFontMode(id)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="pl-popover-label">字号 ({fontSize}px)</div>
+                    <div className="pl-appearance-options">
+                      <button
+                        type="button"
+                        className="pl-pill-btn"
+                        onClick={() => setFontSize((s) => Math.max(13, s - 1))}
+                      >
+                        A-
+                      </button>
+                      <button
+                        type="button"
+                        className="pl-pill-btn"
+                        onClick={() => setFontSize(16)}
+                      >
+                        默认
+                      </button>
+                      <button
+                        type="button"
+                        className="pl-pill-btn"
+                        onClick={() => setFontSize((s) => Math.min(22, s + 1))}
+                      >
+                        A+
+                      </button>
+                    </div>
                   </div>
 
                   <div className="pl-popover-divider" />
@@ -2437,7 +2436,7 @@ export default function App() {
               专注
             </button>
           )}
-          <span>{THEMES.find((t) => t.id === theme)?.name}</span>
+          <span>{theme.name}</span>
           <button
             type="button"
             className={`pl-status-btn ${updateResult?.available ? 'is-active' : ''}`}
@@ -2536,4 +2535,6 @@ export default function App() {
       {toast && <div className="pl-toast">{toast}</div>}
     </div>
   );
+
+  return <DarkModeContext.Provider value={theme.mode === 'dark'}>{shell}</DarkModeContext.Provider>;
 }

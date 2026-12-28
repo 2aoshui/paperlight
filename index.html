@@ -2,11 +2,12 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Crect x='6' y='6' width='52' height='52' rx='14' fill='%23FAF8F4' stroke='%23E2DDD3' stroke-width='2'/%3E%3Cpath d='M20 15H37L46 24V49C46 50.1046 45.1046 51 44 51H20C18.8954 51 18 50.1046 18 49V17C18 15.8954 18.8954 15 20 15Z' fill='%23FFFFFF' stroke='%232D2A26' stroke-width='2.2' stroke-linejoin='round'/%3E%3Cpath d='M37 15V22C37 23.1046 37.8954 24 39 24H46' fill='%23F2E4D9' stroke='%23B85D3B' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M24 31H40' stroke='%232D2A26' stroke-width='2.2' stroke-linecap='round'/%3E%3Cpath d='M24 37.5H37' stroke='%236E6A63' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M24 43.5H32.5' stroke='%23B85D3B' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E"
-    />
+    <script>
+      // Apply the saved palette before the editor and fonts load.
+      document.documentElement.dataset.theme = localStorage.getItem('pl_theme') || 'paper';
+    </script>
+    <link rel="stylesheet" href="/src/styles/themes.css" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"

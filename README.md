@@ -23,7 +23,7 @@ Paperlight 基于 **Tauri v2 (Rust) + React + TypeScript** 构建，无需付费
   - CodeMirror 6 语法高亮编辑器（支持 `Ctrl + F` 查找替换与自动换行）
   - HTML 支持预览 / 分屏 / 源码三种模式实时沙箱渲染
   - EPUB 电子书阅读器，自动提取章节大纲并与纸感主题无缝同步
-- **四套精调纸感主题**：`素纸 Paper`、`明净 GitHub`、`古卷 Sepia`、`静夜 Night`，支持无衬线 / 衬线书卷 / 等宽字体与字号调节。
+- **八套纸感主题**。浅色有素纸、明净、古卷、青竹、云雾，深色有静夜、深海、鸢尾。通过「主题与排版设置」预览切换，也可按 `Ctrl + K` 搜索主题名称。应用会记住上次的选择。
 
 ## 常用快捷键（参考 WPS）
 
@@ -68,6 +68,8 @@ npm run tauri dev
 ```
 
 ### 3. 打包本地桌面安装包
+
+桌面端、安装包和卸载程序的图标均已随仓库提供。修改品牌源文件 `public/favicon.svg` 后运行 `npm run icons` 可重新生成图标。
 
 ```bash
 npm run tauri build

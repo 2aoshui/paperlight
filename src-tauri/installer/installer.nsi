@@ -187,13 +187,13 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 ; ---------------------------------------------------------------------------
 ; Paperlight Branded Modern UI Styling
-; Harmonizes deep obsidian titlebar & sidebar artwork with warm paper canvas.
+; Keep copy and icons independent of the landscape illustration.
 ; ---------------------------------------------------------------------------
-!define MUI_BGCOLOR "FAF9F5"
-!define MUI_TEXTCOLOR "24221E"
+!define MUI_BGCOLOR "FFFFFF"
+!define MUI_TEXTCOLOR "152449"
 !define MUI_HEADERIMAGE_RIGHT
 !define MUI_ABORTWARNING
-!define MUI_INSTFILESPAGE_COLORS "E4E1DA 17181A"
+!define MUI_INSTFILESPAGE_COLORS "E8F0FF 102248"
 !define MUI_CUSTOMFUNCTION_GUIINIT PaperlightGuiInit
 !define MUI_CUSTOMFUNCTION_UNGUIINIT un.PaperlightGuiInit
 
@@ -207,7 +207,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ; Installer sidebar image
 !if "${SIDEBARIMAGE}" != ""
   !define MUI_WELCOMEFINISHPAGE_BITMAP "${SIDEBARIMAGE}"
-  !define MUI_UNWELCOMEFINISHPAGE_BITMAP "${SIDEBARIMAGE}"
+  !define MUI_UNWELCOMEFINISHPAGE_BITMAP "${TAURIDIR}\installer\uninstall-sidebar.bmp"
 !endif
 
 ; Enable header images for installer and uninstaller pages when either image is configured.
@@ -238,18 +238,18 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_LANGDLL_REGISTRY_ROOT "HKCU"
 !define MUI_LANGDLL_REGISTRY_KEY "${MANUPRODUCTKEY}"
 !define MUI_LANGDLL_REGISTRY_VALUENAME "Installer Language"
-!define MUI_LANGDLL_WINDOWTITLE "Paperlight 轻笺 · 选择安装语言 / Setup Language"
-!define MUI_LANGDLL_INFO "请选择安装向导语言（默认：简体中文）：$\r$\nPlease select the setup language (Default: Simplified Chinese):"
+!define MUI_LANGDLL_WINDOWTITLE "Paperlight 轻笺"
+!define MUI_LANGDLL_INFO "请选择安装语言 / Choose your language"
 !define MUI_LANGDLL_ALLLANGUAGES
 !define MUI_LANGDLL_ALWAYSSHOW
 
 ; Installer pages, must be ordered as they appear
 ; 1. Welcome Page (localized bespoke Paperlight intro)
 !define MUI_WELCOMEPAGE_TITLE "$(paperlightWelcomeTitle)"
-!define MUI_WELCOMEPAGE_TITLE_3LINES
 !define MUI_WELCOMEPAGE_TEXT "$(paperlightWelcomeText)"
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW PaperlightWelcomeShow
+!define MUI_PAGE_CUSTOMFUNCTION_DESTROYED PaperlightPageDestroyed
 !insertmacro MUI_PAGE_WELCOME
 
 ; 2. License Page (if defined)
@@ -272,6 +272,8 @@ Page custom PageReinstall PageLeaveReinstall
 
 ; 5. Choose install directory page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW PaperlightDirectoryShow
+!define MUI_DIRECTORYPAGE_TEXT_TOP "$(paperlightLocation)"
 !insertmacro MUI_PAGE_DIRECTORY
 
 ; 6. Start menu shortcut page
@@ -284,15 +286,11 @@ Page custom PageReinstall PageLeaveReinstall
 !insertmacro MUI_PAGE_STARTMENU Application $AppStartMenuFolder
 
 ; 7. Installation page
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW PaperlightInstallProgress
 !insertmacro MUI_PAGE_INSTFILES
 
-; 8. Finish page
-;
-; Don't auto jump to finish page after installation page,
-; because the installation page has useful info that can be used debug any issues with the installer.
-!define MUI_FINISHPAGE_NOAUTOCLOSE
+; 8. Advance straight to the finish page after successful installation.
 !define MUI_FINISHPAGE_TITLE "$(paperlightFinishTitle)"
-!define MUI_FINISHPAGE_TITLE_3LINES
 !define MUI_FINISHPAGE_TEXT "$(paperlightFinishText)"
 ; Use show readme button in the finish page as a button create a desktop shortcut
 !define MUI_FINISHPAGE_SHOWREADME
@@ -301,14 +299,15 @@ Page custom PageReinstall PageLeaveReinstall
 ; Show run app after installation.
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION RunMainBinary
-; Branded GitHub homepage link in Paperlight terracotta accent
+; Link to the open-source project
 !if "${HOMEPAGE}" != ""
   !define MUI_FINISHPAGE_LINK "$(paperlightFinishLink)"
   !define MUI_FINISHPAGE_LINK_LOCATION "${HOMEPAGE}"
-  !define MUI_FINISHPAGE_LINK_COLOR "B85D3B"
+  !define MUI_FINISHPAGE_LINK_COLOR "254FB3"
 !endif
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW PaperlightFinishShow
+!define MUI_PAGE_CUSTOMFUNCTION_DESTROYED PaperlightPageDestroyed
 ; Allow hooks to `!undef` or redefine the finish page defines above
 !ifmacrodef NSIS_HOOK_PREFINISHPAGE
   !insertmacro NSIS_HOOK_PREFINISHPAGE
@@ -319,27 +318,29 @@ Function RunMainBinary
   nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
 FunctionEnd
 
-; Uninstaller Pages
-; 1. Confirm uninstall page
-!include "pages\uninstall-confirm.nsh"
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow
-!define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.ConfirmLeave
+; Use a full-width confirmation page, retaining the native uninstall button and data opt-in.
+!define MUI_WELCOMEPAGE_TITLE "$(paperlightRemoveTitle)"
+!define MUI_WELCOMEPAGE_TEXT "$(paperlightRemoveText)"
 !define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive
-!insertmacro MUI_UNPAGE_CONFIRM
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.PaperlightConfirmShow
+!define MUI_PAGE_CUSTOMFUNCTION_DESTROYED un.PaperlightPageDestroyed
+!insertmacro MUI_UNPAGE_WELCOME
 
-; 2. Uninstalling Page
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.PaperlightRemoveProgress
 !insertmacro MUI_UNPAGE_INSTFILES
 
+!define MUI_FINISHPAGE_TITLE "$(paperlightRemovedTitle)"
+!define MUI_FINISHPAGE_TEXT "$(paperlightRemovedKeep)"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipFinishIfUpdating
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.PaperlightFinishShow
+!define MUI_PAGE_CUSTOMFUNCTION_DESTROYED un.PaperlightPageDestroyed
+!insertmacro MUI_UNPAGE_FINISH
+
 ; Languages
-; PageReinstall reads the misspelled `choowHowToInstall` as a fallback, and makensis warns
-; about a language string that is read but never set, so default it to an empty string for
-; every language. This runs before the language files are included, so a custom language
-; file that only defines the old spelling overrides the default and the fallback shows its
-; text. `0` as the language id means the language inserted right above.
-; TODO: remove the `choowHowToInstall` fallback in a future major version
+; Tauri's reinstall page also reads the legacy spelling. Use the localized string in both cases.
 {{#each languages}}
 !insertmacro MUI_LANGUAGE "{{this}}"
-LangString choowHowToInstall 0 ""
+LangString choowHowToInstall 0 "$(chooseHowToInstall)"
 {{/each}}
 !insertmacro MUI_RESERVEFILE_LANGDLL
 {{#each language_files}}
@@ -366,81 +367,8 @@ LangString choowHowToInstall 0 ""
 !endif
 
 ; ---------------------------------------------------------------------------
-; Paperlight Localized Welcome & Finish Copy
-; ---------------------------------------------------------------------------
-!ifdef LANG_SIMPCHINESE
-  LangString paperlightWelcomeTitle ${LANG_SIMPCHINESE} "欢迎安装 Paperlight 轻笺"
-  LangString paperlightWelcomeText ${LANG_SIMPCHINESE} "轻如纸笺，光洁通透。$\r$\n$\r$\nPaperlight 轻笺是一款免费、开源、100% 本地离线运行的全格式文档阅读与写作空间：$\r$\n$\r$\n  •  所见即所得 Markdown 实时写作（公式 / 图表 / 代码）$\r$\n  •  原生阅读 Word、PDF、Excel、CSV、JSON、YAML 与 EPUB$\r$\n  •  四套精调纸感主题与专注沉浸式排版$\r$\n$\r$\n点击「下一步」开始安装 Paperlight v${VERSION}。"
-  LangString paperlightFinishTitle ${LANG_SIMPCHINESE} "Paperlight 轻笺已准备就绪"
-  LangString paperlightFinishText ${LANG_SIMPCHINESE} "Paperlight 轻笺 v${VERSION} 已成功安装到您的计算机。$\r$\n$\r$\n现在即可开启安静纯粹的文档写作与阅读体验。点击「完成」关闭向导。"
-  LangString paperlightFinishLink ${LANG_SIMPCHINESE} "访问 Paperlight 轻笺开源主页 →"
-!endif
-
-!ifdef LANG_TRADCHINESE
-  LangString paperlightWelcomeTitle ${LANG_TRADCHINESE} "歡迎安裝 Paperlight 輕箋"
-  LangString paperlightWelcomeText ${LANG_TRADCHINESE} "輕如紙箋，光潔通透。$\r$\n$\r$\nPaperlight 輕箋是一款免費、開源、100% 本地離線執行的全格式文件閱讀與寫作空間：$\r$\n$\r$\n  •  所見即所得 Markdown 即時寫作（公式 / 圖表 / 程式碼）$\r$\n  •  原生閱讀 Word、PDF、Excel、CSV、JSON、YAML 與 EPUB$\r$\n  •  四套精調紙感主題與專注沉浸式排版$\r$\n$\r$\n點擊「下一步」開始安裝 Paperlight v${VERSION}。"
-  LangString paperlightFinishTitle ${LANG_TRADCHINESE} "Paperlight 輕箋已準備就緒"
-  LangString paperlightFinishText ${LANG_TRADCHINESE} "Paperlight 輕箋 v${VERSION} 已成功安裝到您的電腦。$\r$\n$\r$\n現在即可開啟安靜純粹的文件寫作與閱讀體驗。點擊「完成」關閉精靈。"
-  LangString paperlightFinishLink ${LANG_TRADCHINESE} "前往 Paperlight 輕箋開源主頁 →"
-!endif
-
-!ifdef LANG_ENGLISH
-  LangString paperlightWelcomeTitle ${LANG_ENGLISH} "Welcome to Paperlight Setup"
-  LangString paperlightWelcomeText ${LANG_ENGLISH} "Light as paper, luminous and serene.$\r$\n$\r$\nPaperlight is a free, open-source, 100% offline desktop workspace for distraction-free writing and reading:$\r$\n$\r$\n  •  Live WYSIWYG Markdown editing with KaTeX, Mermaid & code$\r$\n  •  Native reader for Word, PDF, Excel, CSV, JSON, YAML & EPUB$\r$\n  •  Four crafted paper themes & focus writing modes$\r$\n$\r$\nClick Next to install Paperlight v${VERSION}."
-  LangString paperlightFinishTitle ${LANG_ENGLISH} "Paperlight Is Ready"
-  LangString paperlightFinishText ${LANG_ENGLISH} "Paperlight v${VERSION} has been successfully installed on your computer.$\r$\n$\r$\nClick Finish to close Setup and start writing."
-  LangString paperlightFinishLink ${LANG_ENGLISH} "Visit Paperlight on GitHub →"
-!endif
-
-!ifdef LANG_JAPANESE
-  LangString paperlightWelcomeTitle ${LANG_JAPANESE} "Paperlight へようこそ"
-  LangString paperlightWelcomeText ${LANG_JAPANESE} "紙のように軽やかで、透き通る書き心地。$\r$\n$\r$\nPaperlight は無料・オープンソース・完全オフライン対応のマルチフォーマット文書エディタ＆リーダーです：$\r$\n$\r$\n  •  リアルタイム WYSIWYG Markdown（数式・Mermaid・コード対応）$\r$\n  •  Word・PDF・Excel・CSV・JSON・YAML・EPUB を標準閲覧$\r$\n  •  4 種類の紙質感テーマと集中執筆モード$\r$\n$\r$\n「次へ」をクリックして Paperlight v${VERSION} をインストールします。"
-  LangString paperlightFinishTitle ${LANG_JAPANESE} "Paperlight の準備が整いました"
-  LangString paperlightFinishText ${LANG_JAPANESE} "Paperlight v${VERSION} のインストールが完了しました。$\r$\n$\r$\n「完了」をクリックしてセットアップを終了してください。"
-  LangString paperlightFinishLink ${LANG_JAPANESE} "Paperlight GitHub リポジトリを開く →"
-!endif
-
-!ifdef LANG_KOREAN
-  LangString paperlightWelcomeTitle ${LANG_KOREAN} "Paperlight 설치를 시작합니다"
-  LangString paperlightWelcomeText ${LANG_KOREAN} "종이처럼 가볍고 투명한 글쓰기 공간.$\r$\n$\r$\nPaperlight는 무료 오픈소스 100% 오프라인 통합 문서 리더 및 편집기입니다:$\r$\n$\r$\n  •  실시간 WYSIWYG Markdown 편집 (수식 / 다이어그램 / 코드)$\r$\n  •  Word, PDF, Excel, CSV, JSON, YAML, EPUB 기본 지원$\r$\n  •  4가지 종이 감성 테마와 몰입형 글쓰기 모드$\r$\n$\r$\n「다음」을 클릭하여 Paperlight v${VERSION} 설치를 시작하세요."
-  LangString paperlightFinishTitle ${LANG_KOREAN} "Paperlight 설치가 완료되었습니다"
-  LangString paperlightFinishText ${LANG_KOREAN} "Paperlight v${VERSION}이(가) 컴퓨터에 성공적으로 설치되었습니다.$\r$\n$\r$\n「마침」을 클릭하여 설치 마법사를 닫으세요."
-  LangString paperlightFinishLink ${LANG_KOREAN} "Paperlight GitHub 홈페이지 방문 →"
-!endif
-
-; ---------------------------------------------------------------------------
-; Windows 10/11 Dark Titlebar & Editorial Typography Chrome Styling
-; ---------------------------------------------------------------------------
-!macro ApplyPaperlightWindowChrome
-  ; DWMWA_USE_IMMERSIVE_DARK_MODE (20) = TRUE (Win 10 20H1+ / Win 11)
-  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 20, *i 1, i 4)'
-  ; DWMWA_CAPTION_COLOR (35) = #14161D (COLORREF 0x001D1614, Win 11)
-  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 35, *i 0x001D1614, i 4)'
-  ; DWMWA_TEXT_COLOR (36) = #F4EFE6 (COLORREF 0x00E6EFF4, Win 11)
-  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 36, *i 0x00E6EFF4, i 4)'
-  ; DWMWA_BORDER_COLOR (34) = #63402D (COLORREF 0x002D4063, Win 11 warm bronze rim)
-  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 34, *i 0x002D4063, i 4)'
-  ; Subtle editorial hierarchy on page header subtitle
-  SetCtlColors $mui.Header.SubText "686056" "${MUI_BGCOLOR}"
-!macroend
-
-Function PaperlightGuiInit
-  !insertmacro ApplyPaperlightWindowChrome
-FunctionEnd
-
-Function un.PaperlightGuiInit
-  !insertmacro ApplyPaperlightWindowChrome
-FunctionEnd
-
-Function PaperlightWelcomeShow
-  SetCtlColors $mui.WelcomePage.Title "191614" "${MUI_BGCOLOR}"
-  SetCtlColors $mui.WelcomePage.Text "48433C" "${MUI_BGCOLOR}"
-FunctionEnd
-
-Function PaperlightFinishShow
-  SetCtlColors $mui.FinishPage.Title "191614" "${MUI_BGCOLOR}"
-  SetCtlColors $mui.FinishPage.Text "48433C" "${MUI_BGCOLOR}"
-FunctionEnd
+!include "${TAURIDIR}\installer\strings.nsh"
+!include "${TAURIDIR}\installer\wizard.nsh"
 
 Function .onInit
   ${GetParameters} $InstallerArgs

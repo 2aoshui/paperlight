@@ -10,8 +10,10 @@ import { rust } from '@codemirror/lang-rust';
 import { sql } from '@codemirror/lang-sql';
 import { xml } from '@codemirror/lang-xml';
 import { yaml } from '@codemirror/lang-yaml';
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { SearchQuery } from '@codemirror/search';
 import {
+  Compartment,
   EditorState,
   Prec,
   RangeSetBuilder,
@@ -27,6 +29,7 @@ import {
   keymap,
   placeholder as cmPlaceholder,
 } from '@codemirror/view';
+import { tags } from '@lezer/highlight';
 import { basicSetup } from 'codemirror';
 import {
   CaseSensitive,
@@ -43,11 +46,13 @@ import {
 import {
   forwardRef,
   useCallback,
+  useContext,
   useEffect,
   useImperativeHandle,
   useRef,
   useState,
 } from 'react';
+import { DarkModeContext } from '../../themes';
 
 export interface CodeEditorDiagnostic {
   from: number;
@@ -83,6 +88,24 @@ interface SearchHighlightState {
   matches: MatchRange[];
   activeIndex: number;
 }
+
+// Share the Markdown palette. CodeMirror's fallback highlighter assumes a light canvas.
+const syntaxColors = syntaxHighlighting(HighlightStyle.define([
+  { tag: [tags.keyword, tags.bool], class: 'hljs-keyword' },
+  { tag: [tags.literal, tags.inserted], class: 'hljs-string' },
+  { tag: [tags.number, tags.escape, tags.color], class: 'hljs-number' },
+  { tag: [tags.propertyName, tags.labelName, tags.meta], class: 'hljs-attr' },
+  { tag: [tags.typeName, tags.className, tags.namespace, tags.macroName,
+    tags.definition(tags.variableName), tags.function(tags.variableName)], class: 'hljs-title' },
+  { tag: tags.comment, class: 'hljs-comment' },
+  { tag: [tags.invalid, tags.deleted], color: 'var(--status-danger)' },
+  { tag: [tags.link, tags.url], color: 'var(--accent)', textDecoration: 'underline' },
+  { tag: tags.heading, color: 'var(--hljs-title)', fontWeight: 'bold' },
+  { tag: tags.strong, fontWeight: 'bold' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
+]));
+const colorMode = new Compartment();
 
 const setDiagnosticsEffect = StateEffect.define<CodeEditorDiagnostic[]>();
 const setSearchHighlightsEffect = StateEffect.define<SearchHighlightState>();
@@ -326,6 +349,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   { value, extension, wordWrap = true, readOnly = false, placeholder, diagnostics, onChange },
   ref
 ) {
+  const isDark = useContext(DarkModeContext);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -429,6 +453,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
 
     const extensions: Extension[] = [
       basicSetup,
+      syntaxColors,
+      colorMode.of(EditorView.darkTheme.of(isDark)),
       diagnosticsField,
       diagnosticDecorations,
       diagnosticHoverTooltip,
@@ -508,6 +534,14 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     // Recreate editor when language, wrap, placeholder, or readonly mode changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [extension, wordWrap, readOnly, placeholder]);
+
+  // Reconfigure built-in panels and tooltips without recreating the editor or losing undo history.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (view && view.state.facet(EditorView.darkTheme) !== isDark) {
+      view.dispatch({ effects: colorMode.reconfigure(EditorView.darkTheme.of(isDark)) });
+    }
+  }, [isDark]);
 
   // Keep doc synced when external value changes (without falsely marking file dirty)
   useEffect(() => {

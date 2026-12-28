@@ -1,4 +1,5 @@
 import type { SampleFileDescriptor } from '../types/document';
+import { THEMES } from '../themes';
 import { createSamplePptxBytes } from '../utils/pptxBuilder';
 import {
   DOCX_SAMPLE_B64,
@@ -74,10 +75,7 @@ export const SAMPLE_JSON = `{
   "license": "MIT",
   "price": 0,
   "themes": [
-    { "id": "paper", "name": "素纸 Paper", "mode": "light" },
-    { "id": "github", "name": "明净 GitHub", "mode": "light" },
-    { "id": "sepia", "name": "古卷 Sepia", "mode": "light" },
-    { "id": "night", "name": "静夜 Night", "mode": "dark" }
+    ${THEMES.map(({ id, name, mode }) => JSON.stringify({ id, name, mode })).join(',\n    ')}
   ],
   "editor": {
     "wysiwyg": true,

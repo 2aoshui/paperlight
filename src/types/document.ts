@@ -11,7 +11,7 @@ export type DocumentFormat =
   | 'code'
   | 'text';
 
-export type ThemeId = 'paper' | 'github' | 'sepia' | 'night';
+export type { ThemeId } from '../themes';
 
 export type FontFamilyMode = 'sans' | 'serif' | 'mono';
 

@@ -1,5 +1,4 @@
 import {
-  Check,
   ExternalLink,
   Focus,
   RefreshCw,
@@ -8,11 +7,13 @@ import {
   X,
 } from 'lucide-react';
 import { RELEASES_URL, type AppUpdateCheckResult } from '../services/updaterService';
-import type { FontFamilyMode, ThemeId } from '../types/document';
+import type { Theme } from '../themes';
+import type { FontFamilyMode } from '../types/document';
+import { ThemePicker } from './ThemePicker';
 
 interface SettingsModalProps {
   open: boolean;
-  theme: ThemeId;
+  theme: Theme;
   fontMode: FontFamilyMode;
   fontSize: number;
   focusMode: boolean;
@@ -23,7 +24,7 @@ interface SettingsModalProps {
   appVersion: string;
   updateResult: AppUpdateCheckResult | null;
   onClose: () => void;
-  onThemeChange: (t: ThemeId) => void;
+  onThemeChange: (t: Theme) => void;
   onFontModeChange: (f: FontFamilyMode) => void;
   onFontSizeChange: (s: number) => void;
   onFocusModeToggle: () => void;
@@ -33,13 +34,6 @@ interface SettingsModalProps {
   onShowSamplesToggle: () => void;
   onOpenUpdateModal: () => void;
 }
-
-const THEME_CARDS: Array<{ id: ThemeId; name: string; desc: string; bg: string; ink: string; accent: string }> = [
-  { id: 'paper', name: '素纸 Paper', desc: '温润米白纸感', bg: '#faf9f5', ink: '#24221e', accent: '#b85d3b' },
-  { id: 'github', name: '明净 GitHub', desc: '清晰技术文档', bg: '#ffffff', ink: '#1f2328', accent: '#0969da' },
-  { id: 'sepia', name: '古卷 Sepia', desc: '柔和护眼长读', bg: '#f5eedc', ink: '#3b2f23', accent: '#945a24' },
-  { id: 'night', name: '静夜 Night', desc: '暖灰深色沉浸', bg: '#17181a', ink: '#e4e1da', accent: '#d49163' },
-];
 
 export function SettingsModal({
   open,
@@ -88,34 +82,7 @@ export function SettingsModal({
           {/* Section 1: Theme */}
           <section className="pl-settings-section">
             <div className="pl-settings-section-title">纸感主题</div>
-            <div className="pl-theme-cards">
-              {THEME_CARDS.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className={`pl-theme-card ${theme === t.id ? 'is-selected' : ''}`}
-                  onClick={() => onThemeChange(t.id)}
-                >
-                  <div
-                    className="pl-theme-preview"
-                    style={{ background: t.bg, color: t.ink }}
-                  >
-                    <span className="pl-theme-preview-bar" style={{ background: t.accent }} />
-                    <span className="pl-theme-preview-line" style={{ background: t.ink, opacity: 0.7 }} />
-                    <span className="pl-theme-preview-line is-short" style={{ background: t.ink, opacity: 0.35 }} />
-                  </div>
-                  <div className="pl-theme-card-meta">
-                    <span style={{ fontWeight: 600, fontSize: 12.5 }}>{t.name}</span>
-                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{t.desc}</span>
-                  </div>
-                  {theme === t.id && (
-                    <span className="pl-theme-check">
-                      <Check size={12} />
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
+            <ThemePicker theme={theme} onChange={onThemeChange} />
           </section>
 
           {/* Section 2: Typography & Writing */}

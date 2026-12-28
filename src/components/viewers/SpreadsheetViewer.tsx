@@ -106,6 +106,20 @@ const FILL_COLORS = [
 
 const FONT_SIZES = [11, 12, 13, 14, 16, 18, 20, 24];
 
+// A filled cell with automatic text should contrast with the workbook's fill,
+// even when the surrounding sheet switches to a dark theme.
+function cellInk(format?: CellFormat): string | undefined {
+  if (format?.color || !format?.bgColor) return format?.color;
+  const rgb = Number.parseInt(format.bgColor.slice(1), 16);
+  const linear = (byte: number) => {
+    const channel = byte / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance =
+    0.2126 * linear(rgb >> 16) + 0.7152 * linear((rgb >> 8) & 255) + 0.0722 * linear(rgb & 255);
+  return luminance > 0.179 ? '#000000' : '#ffffff';
+}
+
 function formatDateNow(withTime: boolean): string {
   const d = new Date();
   const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -2582,7 +2596,7 @@ export function SpreadsheetViewer({
                           .filter(Boolean)
                           .join(' ') || undefined,
                       fontSize: fmt?.fontSize ? `${fmt.fontSize}px` : undefined,
-                      color: isErrorVal ? 'var(--status-danger)' : fmt?.color || undefined,
+                      color: isErrorVal ? 'var(--status-danger)' : cellInk(fmt),
                       backgroundColor: fmt?.bgColor || undefined,
                       textAlign: computedAlign,
                       verticalAlign: fmt?.valign || 'middle',

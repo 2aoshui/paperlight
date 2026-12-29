@@ -9,8 +9,39 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-paperlight
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.draft.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create or reuse the release draft
+        id: draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="v$(node -p "require('./package.json').version")"
+          test "$tag" = "v$(jq -r .version src-tauri/tauri.conf.json)"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$tag" = "$GITHUB_REF_NAME"; fi
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -c --arg tag "$tag" '.[] | select(.tag_name == $tag)')
+          if [[ -n "$existing" ]]; then
+            test "$(jq -r .draft <<< "$existing")" = true
+            id=$(jq -r .id <<< "$existing")
+          else
+            notes="Paperlight 轻笺 Windows 与 macOS 安装包，含 Windows 便携版。"
+            if [[ -f "releases/$tag.md" ]]; then notes=$(cat "releases/$tag.md"); fi
+            id=$(gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$tag" -f name="Paperlight $tag" \
+              -f target_commitish="$GITHUB_SHA" -F draft=true -f body="$notes" --jq .id)
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
   publish-tauri:
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -30,7 +61,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Install Rust stable
@@ -57,12 +88,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
         with:
-          tagName: v__VERSION__
-          releaseName: 'Paperlight v__VERSION__'
-          releaseBody: 'Paperlight (轻笺) Windows / macOS 安装包与便携版 ZIP。支持应用内自动检测并一键更新重启。'
-          releaseDraft: false
-          prerelease: false
-          includeUpdaterJson: true
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          releaseDraft: true
+          includeUpdaterJson: false
           args: ${{ matrix.args }}
 
       - name: Package and upload Windows portable ZIP
@@ -75,6 +103,24 @@ jobs:
           $stageDir = Join-Path $env:RUNNER_TEMP "paperlight-portable"
           New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
           Copy-Item "src-tauri/target/release/paperlight.exe" (Join-Path $stageDir "Paperlight.exe") -Force
+          $loader = 'src-tauri/target/release/WebView2Loader.dll'
+          if (Test-Path -LiteralPath $loader) { Copy-Item -LiteralPath $loader -Destination $stageDir }
           $zipPath = Join-Path $env:RUNNER_TEMP "Paperlight_${ver}_windows_x64.zip"
-          Compress-Archive -Path (Join-Path $stageDir "Paperlight.exe") -DestinationPath $zipPath -Force
+          Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -Force
           gh release upload "v$ver" "$zipPath" --clobber
+
+  publish:
+    needs: [prepare, publish-tauri]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify release assets and generate one updater manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+        run: |
+          tag="v$(node -p "require('./package.json').version")"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > "$RUNNER_TEMP/release.json"
+          node scripts/update-manifest.mjs "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/latest.json"
+          gh release upload "$tag" "$RUNNER_TEMP/latest.json" --clobber
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false --jq .html_url

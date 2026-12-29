@@ -1,5 +1,9 @@
 import {
   BookOpen,
+  BookMarked,
+  Columns2,
+  Search,
+  MessageSquareText,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -45,11 +49,21 @@ import { SettingsModal } from './components/SettingsModal';
 import { ThemePicker } from './components/ThemePicker';
 import { UpdateModal } from './components/UpdateModal';
 import { ViewerErrorBoundary } from './components/ViewerErrorBoundary';
+import { useWorkbench } from './components/workspace/useWorkbench';
+import type { Panel } from './components/workspace/library';
+import { RecentFiles, WorkspaceSearch, NotePanel } from './components/workspace/LibraryPanels';
+import { SplitPane } from './components/workspace/SplitPane';
+import './components/workspace/workspace.css';
 import { BrandMark } from './components/BrandMark';
-import { MarkdownEditor } from './components/viewers/MarkdownEditor';
+import { UnsavedDialog } from './components/UnsavedDialog';
+import { useDocumentActions, useDocuments } from './services/useDocumentActions';
+import { createDocumentSession, restoreDocuments } from './services/documentSession';
+import { withEdit } from './services/documentSave';
+import type { SheetModel } from './components/viewers/spreadsheet/types';
 import { decodeBase64ToBytes } from './data/binarySamples';
 import { SAMPLE_FILES, WELCOME_MARKDOWN } from './data/sampleDocs';
 import {
+  assertCompatibleExtension,
   isTauriRuntime,
   openLocalFiles,
   openLocalFolder,
@@ -57,7 +71,7 @@ import {
   readTauriDirByPath,
   readTauriFileByPath,
   renameLocalFile,
-  saveDocumentFile,
+  pathKey,
   triggerBlobDownload,
 } from './services/fileService';
 import {
@@ -84,7 +98,6 @@ import {
   getFormatDisplayLabel,
   isBinaryFormat,
 } from './utils/formatDetector';
-import { buildExportHtml, markdownToHtml } from './utils/markdownCodec';
 import {
   computeTabInsertSlot,
   hydrateTransferredDocument,
@@ -98,7 +111,9 @@ import {
   type WindowSummary,
 } from './utils/tabTransfer';
 
-// Keep the welcome editor available immediately. Load other formats on first use.
+const MarkdownEditor = lazy(() =>
+  import('./components/viewers/MarkdownEditor').then((m) => ({ default: m.MarkdownEditor }))
+);
 const DocxViewer = lazy(() =>
   import('./components/viewers/DocxViewer').then((m) => ({ default: m.DocxViewer }))
 );
@@ -124,25 +139,17 @@ const TextCodeViewer = lazy(() =>
   import('./components/viewers/TextCodeViewer').then((m) => ({ default: m.TextCodeViewer }))
 );
 
-interface PersistedDocEntry {
-  kind: 'path' | 'sample' | 'memory';
-  id: string;
-  path?: string;
-  sampleId?: string;
-  name?: string;
-  extension?: string;
-  format?: DocumentFormat;
-  textContent?: string;
-  isDirty?: boolean;
+function restoreSample(sampleId: string): PaperlightDocument | undefined {
+  const sample = SAMPLE_FILES.find((s) => s.id === sampleId);
+  if (!sample) return;
+  return {
+    id: sample.id, sampleId, name: sample.name, extension: sample.extension, format: sample.format,
+    textContent: sample.inlineText,
+    binaryContent: sample.inlineBase64 !== undefined
+      ? decodeBase64ToBytes(sample.inlineBase64) : sample.inlineBytes?.(),
+    isDirty: false, isSample: true, lastModified: Date.now(),
+  };
 }
-
-interface PersistedSession {
-  docs: PersistedDocEntry[];
-  activeDocId: string | null;
-  folderPath?: string | null;
-}
-
-const SESSION_STORAGE_KEY = 'pl_session_v1';
 
 interface ActiveTabDrag {
   docId: string;
@@ -162,88 +169,9 @@ interface IncomingTabHover {
   insertSlot: number | null;
 }
 
-async function loadSampleDocumentById(sampleId: string): Promise<PaperlightDocument | null> {
-  if (sampleId === 'sample:welcome.md') {
-    return {
-      id: 'sample:welcome.md',
-      name: '欢迎使用 Paperlight.md',
-      extension: 'md',
-      format: 'markdown',
-      textContent: WELCOME_MARKDOWN,
-      isDirty: false,
-      isSample: true,
-      lastModified: Date.now(),
-    };
-  }
-  const sample = SAMPLE_FILES.find((s) => s.id === sampleId);
-  if (!sample) return null;
-  if (sample.inlineText !== undefined) {
-    return {
-      id: sample.id,
-      name: sample.name,
-      extension: sample.extension,
-      format: sample.format,
-      textContent: sample.inlineText,
-      isDirty: false,
-      isSample: true,
-      lastModified: Date.now(),
-    };
-  }
-  if (sample.inlineBase64 !== undefined) {
-    return {
-      id: sample.id,
-      name: sample.name,
-      extension: sample.extension,
-      format: sample.format,
-      binaryContent: decodeBase64ToBytes(sample.inlineBase64),
-      isDirty: false,
-      isSample: true,
-      lastModified: Date.now(),
-    };
-  }
-  if (sample.inlineBytes !== undefined) {
-    return {
-      id: sample.id,
-      name: sample.name,
-      extension: sample.extension,
-      format: sample.format,
-      binaryContent: sample.inlineBytes(),
-      isDirty: false,
-      isSample: true,
-      lastModified: Date.now(),
-    };
-  }
-  if (sample.url) {
-    const resp = await fetch(sample.url);
-    if (!resp.ok) throw new Error(`示例文件加载失败 (${resp.status})`);
-    if (isBinaryFormat(sample.format, sample.extension)) {
-      const buf = await resp.arrayBuffer();
-      return {
-        id: sample.id,
-        name: sample.name,
-        extension: sample.extension,
-        format: sample.format,
-        binaryContent: new Uint8Array(buf),
-        isDirty: false,
-        isSample: true,
-        lastModified: Date.now(),
-      };
-    }
-    const txt = await resp.text();
-    return {
-      id: sample.id,
-      name: sample.name,
-      extension: sample.extension,
-      format: sample.format,
-      textContent: txt,
-      isDirty: false,
-      isSample: true,
-      lastModified: Date.now(),
-    };
-  }
-  return null;
+async function loadSampleDocumentById(id: string) {
+  return restoreSample(id) ?? null;
 }
-
 function FormatIcon({ format, size = 14 }: { format: DocumentFormat; size?: number }) {
   switch (format) {
     case 'presentation':
@@ -271,7 +199,7 @@ export default function App() {
   );
   const [isPrimaryWindow, setIsPrimaryWindow] = useState(!isDetachedWindow);
 
-  const [docs, setDocs] = useState<PaperlightDocument[]>(() =>
+  const { docs, setDocs, live } = useDocuments(() =>
     isDetachedWindow
       ? []
       : [
@@ -293,7 +221,7 @@ export default function App() {
 
   // UI state
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [sidebarTab, setSidebarTab] = useState<'files' | 'outline'>('files');
+  const [sidebarTab, setSidebarTab] = useState<Panel>('files');
   const [theme, setTheme] = useState(
     () => THEMES.find((item) => item.id === document.documentElement.dataset.theme) ?? THEMES[0]
   );
@@ -330,6 +258,7 @@ export default function App() {
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<{
     kind: 'doc' | 'folderEntry';
+    isDir?: boolean;
     docId?: string;
     path?: string;
     currentName: string;
@@ -349,13 +278,18 @@ export default function App() {
   const [incomingDragHover, setIncomingDragHover] = useState<IncomingTabHover | null>(null);
 
   // Active document metadata
-  const [outline, setOutline] = useState<OutlineItem[]>([]);
-  const [stats, setStats] = useState<DocumentStats>({ label: 'Markdown' });
-  const [scrollTarget, setScrollTarget] = useState<{
+  const [outlineState, updateOutline] = useState<{ key: string; items: OutlineItem[] }>();
+  const [statsState, updateStats] = useState<{ key: string; value: DocumentStats }>();
+  const pdfPrint = useRef<(() => Promise<void>) | null>(null);
+  const [target, setScrollTarget] = useState<{
+    docId: string | null;
     id?: string;
     index?: number;
     nonce: number;
   } | null>(null);
+
+  const scrollTarget = target?.docId === activeDocId ? target : null;
+  if (target && target.docId !== activeDocId) setScrollTarget(null);
 
   // Tauri folder tree (optional)
   const [folderRoot, setFolderRoot] = useState<string | null>(null);
@@ -373,29 +307,26 @@ export default function App() {
   const headerRef = useRef<HTMLElement>(null);
   const tabsStripRef = useRef<HTMLDivElement>(null);
   const tabsMultirowRef = useRef<HTMLDivElement>(null);
-  const docsRef = useRef(docs);
   const activeDocIdRef = useRef(activeDocId);
   useEffect(() => {
-    docsRef.current = docs;
     activeDocIdRef.current = activeDocId;
   }, [docs, activeDocId]);
   const suppressTabClickRef = useRef(false);
   const incomingDropSlotRef = useRef<number | null>(null);
-  const [sessionReady, setSessionReady] = useState(false);
+  const [sessionReady, setSessionReady] = useState(isDetachedWindow && !isTauri);
 
   const activeDoc = useMemo(
     () => docs.find((d) => d.id === activeDocId) || null,
     [docs, activeDocId]
   );
 
-  useEffect(() => {
-    if (!activeDoc) {
-      setStats({ label: '就绪' });
-      setOutline([]);
-      return;
-    }
-    setStats({ label: getFormatDisplayLabel(activeDoc.format, activeDoc.extension) });
-  }, [activeDoc?.id, activeDoc?.format, activeDoc?.extension]);
+  const viewKey = `${activeDoc?.id}:${activeDoc?.generation ?? 0}:${activeDoc?.extension}`;
+  const setStats = useCallback((value: DocumentStats) => updateStats({ key: viewKey, value }), [viewKey]);
+  const setOutline = useCallback((items: OutlineItem[]) => updateOutline({ key: viewKey, items }), [viewKey]);
+  const outline = outlineState?.key === viewKey ? outlineState.items : [];
+  const stats: DocumentStats = statsState?.key === viewKey ? statsState.value : {
+    label: activeDoc ? getFormatDisplayLabel(activeDoc.format, activeDoc.extension) : '就绪',
+  };
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -444,7 +375,7 @@ export default function App() {
         ]);
         if (cancelled) return;
         const primary = await invoke<boolean>('is_primary_window');
-        if (!cancelled) setIsPrimaryWindow(primary);
+        if (!cancelled && typeof primary === 'boolean') setIsPrimaryWindow(primary);
         const stop = await listen<boolean>('window-primary-changed', ({ payload }) => {
           if (!cancelled) setIsPrimaryWindow(Boolean(payload));
         });
@@ -477,15 +408,16 @@ export default function App() {
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  // Restore last opened session on startup/reload (primary window) or hydrate
-  // the transferred tab (detached window) so detached windows only show their own tab.
+  const { handleSaveDoc, confirmChanges, prompt } = useDocumentActions(live, setDocs, notify);
+  const [session] = useState(createDocumentSession);
+  const [restoreOnStart] = useState(restoreSession);
+  const warnRecovery = useCallback(() => notify('无法读写本地草稿，请及时手动保存'), [notify]);
+
+  // Hydrate recovery records first. Reopen disk tabs as lightweight placeholders.
   useEffect(() => {
     let cancelled = false;
     if (isDetachedWindow) {
-      if (!isTauri) {
-        setSessionReady(true);
-        return;
-      }
+      if (!isTauri) return;
       (async () => {
         try {
           const { invoke } = await import('@tauri-apps/api/core');
@@ -503,6 +435,7 @@ export default function App() {
             }
           }
           if (!cancelled && hydrated.length > 0) {
+            for (const doc of hydrated) session.handOff(doc.id, doc);
             setDocs(hydrated);
             setActiveDocId(hydrated[hydrated.length - 1].id);
           }
@@ -517,79 +450,64 @@ export default function App() {
       };
     }
 
-    if (!restoreSession) {
-      setSessionReady(true);
-      return;
-    }
-    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
-    if (!raw) {
-      setSessionReady(true);
-      return;
-    }
-    (async () => {
-      try {
-        const saved = JSON.parse(raw) as PersistedSession;
-        const restored: PaperlightDocument[] = [];
-        for (const entry of saved.docs || []) {
-          if (entry.kind === 'path' && entry.path && isTauri) {
-            try {
-              const doc = await readTauriFileByPath(entry.path);
+    void (async () => {
+      const { session: saved, records } = await session.load(restoreOnStart, warnRecovery);
+      if (cancelled) return;
+      const restored = restoreDocuments(saved.docs, records, restoreSample, isTauri);
+      let active = restored.find((d) => d.id === saved.activeDocId) ?? restored[0];
+      if (isTauri) {
+        try {
+          const { invoke } = await import('@tauri-apps/api/core');
+          const paths = await invoke<string[]>('take_open_files');
+          for (const path of paths) {
+            let doc = restored.find((d) => d.path && pathKey(d.path) === pathKey(path));
+            if (!doc) {
+              const name = path.split(/[\\/]/).pop() || path;
+              doc = {
+                id: crypto.randomUUID(), path, name, pendingRead: true, isDirty: false,
+                format: detectDocumentFormat(name), extension: getFileExtension(name), lastModified: Date.now(),
+              };
               restored.push(doc);
-            } catch {
-              // File moved or deleted on disk; skip gracefully
             }
-          } else if (entry.kind === 'sample' && entry.sampleId) {
-            const sampleDoc = await loadSampleDocumentById(entry.sampleId).catch(() => null);
-            if (sampleDoc) {
-              restored.push(sampleDoc);
-            }
-          } else if (entry.kind === 'memory' && entry.name && entry.textContent !== undefined) {
-            const ext = entry.extension || getFileExtension(entry.name);
-            restored.push({
-              id: entry.id,
-              name: entry.name,
-              extension: ext,
-              format: entry.format || detectDocumentFormat(entry.name),
-              textContent: entry.textContent,
-              isDirty: Boolean(entry.isDirty),
-              lastModified: Date.now(),
-            });
+            active = doc;
           }
-        }
-
-        if (!cancelled && restored.length > 0) {
-          setDocs(restored);
-          const validActive =
-            saved.activeDocId && restored.some((d) => d.id === saved.activeDocId)
-              ? saved.activeDocId
-              : restored[0].id;
-          setActiveDocId(validActive);
-        }
-
-        if (!cancelled && saved.folderPath && isTauri) {
-          try {
-            const dirRes = await readTauriDirByPath(saved.folderPath);
-            if (!cancelled) {
-              setFolderRoot(dirRes.rootName);
-              setFolderPath(dirRes.rootPath);
-              setFolderEntries(dirRes.entries);
-            }
-          } catch {
-            // Folder removed; ignore
-          }
-        }
-      } catch {
-        // Corrupted session JSON; ignore
-      } finally {
-        if (!cancelled) {
-          setSessionReady(true);
+        } catch { notify('无法读取系统传入的文档'); }
+      }
+      if (cancelled) return;
+      if (restored.length) {
+        setDocs(restored);
+        setActiveDocId(active.id);
+        if (restored.some((d) => d.isDirty)) notify('已恢复上次未保存的草稿');
+      }
+      setSessionReady(true);
+      if (saved.folderPath && isTauri) {
+        setFolderPath(saved.folderPath);
+        const dir = await readTauriDirByPath(saved.folderPath).catch(() => null);
+        if (!cancelled && dir) {
+          setFolderRoot(dir.rootName);
+          setFolderEntries(dir.entries);
         }
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [isDetachedWindow, isTauri, restoreSession]);
+    })().catch(() => {
+      if (!cancelled) { warnRecovery(); setSessionReady(true); }
+    });
+    return () => { cancelled = true; };
+  }, [isDetachedWindow, isTauri, notify, restoreOnStart, session, setDocs, warnRecovery]);
+
+  useEffect(() => {
+    if (!activeDoc?.pendingRead || !activeDoc.path) return;
+    let cancelled = false;
+    const target = activeDoc;
+    void readTauriFileByPath(activeDoc.path).then((doc) => {
+      if (!cancelled) setDocs((prev) => prev.map((d) => d === target ? { ...doc, id: target.id } : d));
+    }).catch((err) => {
+      if (cancelled) return;
+      notify(err instanceof Error ? err.message : '文件不可用，请检查路径或权限');
+      setDocs((prev) => prev.filter((d) => d !== target));
+      setActiveDocId(live.current[0]?.id ?? null);
+    });
+    return () => { cancelled = true; };
+  }, [activeDoc, live, notify, setDocs]);
 
   // Fade over the restored workspace, without keeping a ready app waiting.
   useEffect(() => {
@@ -613,43 +531,76 @@ export default function App() {
     return () => cancelAnimationFrame(frame);
   }, [sessionReady]);
 
-  // Persist open session automatically whenever tabs or folder change
-  // (only after hydration completes and only from the primary window)
+  // Batch input bursts while keeping a bounded recovery interval during continuous typing.
+  const pendingBackup = useRef<number | null>(null);
+  const workspace = useRef({ activeDocId, folderPath, restoreSession });
+  useLayoutEffect(() => {
+    workspace.current = { activeDocId, folderPath, restoreSession };
+  }, [activeDocId, folderPath, restoreSession]);
+  const checkpoint = useCallback((snapshot = live.current) => {
+    if (pendingBackup.current !== null) window.clearTimeout(pendingBackup.current);
+    pendingBackup.current = null;
+    const meta = workspace.current;
+    return session.save(snapshot, meta.activeDocId, meta.folderPath, meta.restoreSession, isPrimaryWindow);
+  }, [isPrimaryWindow, live, session]);
+
   useEffect(() => {
-    if (!sessionReady || !isPrimaryWindow) return;
-    if (!restoreSession) {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
-      return;
+    if (!sessionReady) return;
+    if (pendingBackup.current === null) {
+      pendingBackup.current = window.setTimeout(() => { void checkpoint().catch(warnRecovery); }, 300);
     }
-    const entries: PersistedDocEntry[] = [];
-    for (const d of docs) {
-      if (d.path) {
-        entries.push({ kind: 'path', id: d.id, path: d.path, name: d.name });
-      } else if (d.isSample) {
-        entries.push({ kind: 'sample', id: d.id, sampleId: d.id });
-      } else if (d.textContent !== undefined && d.textContent.length <= 400_000) {
-        entries.push({
-          kind: 'memory',
-          id: d.id,
-          name: d.name,
-          extension: d.extension,
-          format: d.format,
-          textContent: d.textContent,
-          isDirty: d.isDirty,
-        });
-      }
-    }
-    const payload: PersistedSession = {
-      docs: entries,
-      activeDocId,
-      folderPath,
-    };
+  }, [docs, activeDocId, folderPath, restoreSession, sessionReady, checkpoint, warnRecovery]);
+
+  const beforeExit = useCallback(async () => {
+    const targets = live.current;
+    if (!(await confirmChanges(targets, '退出或重启'))) return false;
+    const snapshot = live.current;
+    if (snapshot.some((d) => d.isDirty && !targets.includes(d))) return false;
+    // Discard only on explicit authorization. Restore clean disk/sample tabs on next start.
+    const retained = snapshot.filter((d) => !d.isDirty || d.path || d.isSample)
+      .map((d) => d.isDirty ? { ...d, isDirty: false } : d);
     try {
-      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+      await checkpoint(retained);
+      return live.current === snapshot;
     } catch {
-      // Ignore storage quota errors
+      warnRecovery();
+      // A failed checkpoint must not trap a user who explicitly chose discard.
+      return live.current === snapshot;
     }
-  }, [docs, activeDocId, folderPath, restoreSession, sessionReady, isPrimaryWindow]);
+  }, [checkpoint, confirmChanges, live, warnRecovery]);
+
+  useEffect(() => {
+    if (!sessionReady) return;
+    const backup = () => { void checkpoint().catch(warnRecovery); };
+    const background = () => { if (document.hidden) backup(); };
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (!live.current.some((d) => d.isDirty)) return;
+      backup();
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    if (!isTauri) document.addEventListener('visibilitychange', background);
+    if (!isTauri) window.addEventListener('pagehide', backup);
+    if (!isTauri) window.addEventListener('beforeunload', beforeUnload);
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    if (isTauri) void import('@tauri-apps/api/window').then(async ({ getCurrentWindow }) => {
+      const stop = await getCurrentWindow().onCloseRequested(async (event) => {
+        if (cancelled || !(await beforeExit())) event.preventDefault();
+      });
+      if (cancelled) stop();
+      else unlisten = stop;
+    }).catch(() => notify('无法监听系统关闭事件，请先手动保存'));
+    return () => {
+      cancelled = true;
+      unlisten?.();
+      window.removeEventListener('beforeunload', beforeUnload);
+      window.removeEventListener('pagehide', backup);
+      document.removeEventListener('visibilitychange', background);
+      if (pendingBackup.current !== null) window.clearTimeout(pendingBackup.current);
+      pendingBackup.current = null;
+    };
+  }, [beforeExit, checkpoint, isTauri, live, notify, sessionReady, warnRecovery]);
 
   // Keep the document palette in sync with the viewer context before paint.
   useLayoutEffect(() => {
@@ -821,21 +772,30 @@ export default function App() {
   }, [isTauri, sessionReady, activeDoc?.name, docs.length]);
 
   const openOrFocusDocs = useCallback((incoming: PaperlightDocument[]) => {
-    if (incoming.length === 0) return;
-    setDocs((prev) => {
-      const next = [...prev];
-      for (const item of incoming) {
-        const idx = next.findIndex((d) => d.id === item.id);
-        if (idx >= 0) {
-          if (!next[idx].isDirty) next[idx] = item;
-        } else {
-          next.push(item);
-        }
+    if (!incoming.length) return;
+    const next = [...live.current];
+    let activeId = incoming[0].id;
+    for (const doc of incoming) {
+      const index = next.findIndex((d) => doc.path && d.path
+        ? pathKey(d.path) === pathKey(doc.path) : d.id === doc.id);
+      if (index === -1) {
+        next.push(doc);
+        activeId = doc.id;
+      } else {
+        const existing = next[index];
+        if (existing.pendingRead) next[index] = { ...doc, id: existing.id };
+        activeId = existing.id;
       }
-      return next;
-    });
-    setActiveDocId(incoming[incoming.length - 1].id);
-  }, []);
+    }
+    setDocs(next);
+    setActiveDocId(activeId);
+  }, [live, setDocs]);
+
+  const tools = useWorkbench({
+    docs, active: activeDoc, setDocs, activate: setActiveDocId, open: openOrFocusDocs,
+    showSidebar: setSidebarOpen, setPanel: setSidebarTab, navigation: setScrollTarget, sample: restoreSample, notify,
+  });
+  const { imageDrop, library: { rememberClosed, reopen } } = tools;
 
   const getActiveTabBarEl = useCallback(() => {
     return tabLayout === 'wrap' ? tabsMultirowRef.current : tabsStripRef.current;
@@ -849,7 +809,13 @@ export default function App() {
   }, []);
 
   const removeDocAfterTransfer = useCallback(
-    (docId: string, closeIfEmpty: boolean) => {
+    (sent: PaperlightDocument, closeIfEmpty: boolean) => {
+      const docId = sent.id;
+      if (live.current.find((d) => d.id === docId) !== sent) {
+        notify('传输时文档发生了变化，已在原窗口保留最新编辑');
+        return;
+      }
+      session.handOff(docId);
       setDocs((prev) => {
         const idx = prev.findIndex((d) => d.id === docId);
         if (idx < 0) return prev;
@@ -866,40 +832,44 @@ export default function App() {
         return next;
       });
     },
-    [isTauri]
+    [isTauri, live, notify, session, setDocs]
   );
 
   const handleDetachDocToNewWindow = useCallback(
     async (docId: string, dropAtCursor: boolean) => {
       if (!isTauri) return;
-      const doc = docsRef.current.find((d) => d.id === docId);
+      const doc = live.current.find((d) => d.id === docId);
       if (!doc) return;
-      if (docsRef.current.length <= 1) {
+      if (live.current.length <= 1) {
         notify('当前窗口只有 1 份文档，无需单独拆出');
         return;
       }
       try {
         const { invoke } = await import('@tauri-apps/api/core');
+        await checkpoint();
+        if (!live.current.includes(doc)) throw new Error('文档内容已变化，请重试');
         const payload = serializeDocumentForTransfer(doc);
         await invoke<string>('detach_tab_to_new_window', {
           doc: payload,
           dropAtCursor,
         });
-        removeDocAfterTransfer(docId, false);
+        removeDocAfterTransfer(doc, false);
       } catch (err) {
         notify(err instanceof Error ? err.message : '无法将标签页拆出到新窗口');
       }
     },
-    [isTauri, notify, removeDocAfterTransfer]
+    [checkpoint, isTauri, live, notify, removeDocAfterTransfer]
   );
 
   const handleTransferDocToWindow = useCallback(
     async (docId: string, targetLabel: string, insertIndex?: number | null) => {
       if (!isTauri) return false;
-      const doc = docsRef.current.find((d) => d.id === docId);
+      const doc = live.current.find((d) => d.id === docId);
       if (!doc) return false;
       try {
         const { invoke } = await import('@tauri-apps/api/core');
+        await checkpoint();
+        if (!live.current.includes(doc)) throw new Error('文档内容已变化，请重试');
         const payload = serializeDocumentForTransfer(doc);
         const transferred = await invoke<boolean>('transfer_tab_to_window', {
           targetLabel,
@@ -907,7 +877,7 @@ export default function App() {
           insertIndex: insertIndex ?? null,
         });
         if (transferred) {
-          removeDocAfterTransfer(docId, true);
+          removeDocAfterTransfer(doc, true);
         }
         return transferred;
       } catch (err) {
@@ -915,7 +885,7 @@ export default function App() {
         return false;
       }
     },
-    [isTauri, notify, removeDocAfterTransfer]
+    [checkpoint, isTauri, live, notify, removeDocAfterTransfer]
   );
 
   const handleTabPointerDown = useCallback(
@@ -952,7 +922,7 @@ export default function App() {
         const tabBarEl = getActiveTabBarEl();
         const tabBarRect =
           tabBarEl?.getBoundingClientRect() ?? headerRef.current?.getBoundingClientRect();
-        const canDetach = docsRef.current.length > 1;
+        const canDetach = live.current.length > 1;
         const inDetachZone =
           isTauri && tabBarRect
             ? shouldDetachTab(clientX, clientY, tabBarRect, {
@@ -1132,7 +1102,7 @@ export default function App() {
             }
 
             if (isTauri && finalDetachZone) {
-              if (docsRef.current.length > 1) {
+              if (live.current.length > 1) {
                 await handleDetachDocToNewWindow(docId, true);
               }
               return;
@@ -1161,6 +1131,8 @@ export default function App() {
       handleDetachDocToNewWindow,
       handleTransferDocToWindow,
       isTauri,
+      live,
+      setDocs,
       tabLayout,
     ]
   );
@@ -1214,8 +1186,18 @@ export default function App() {
               });
               if (cancelled) return;
               const slot = item.insertIndex ?? fallbackSlot;
-              setDocs((prev) => insertOrMergeDocAt(prev, doc, slot));
-              setActiveDocId(doc.id);
+              session.handOff(doc.id, doc);
+              const existing = live.current.find((d) => d.path && doc.path && pathKey(d.path) === pathKey(doc.path));
+              if (existing && !doc.isDirty) {
+                setActiveDocId(existing.id);
+                continue;
+              }
+              const incoming = existing?.isDirty
+                ? { ...doc, id: crypto.randomUUID(), path: undefined, name: '传入副本-' + doc.name }
+                : doc;
+              setDocs((prev) => insertOrMergeDocAt(existing && !existing.isDirty
+                ? prev.filter((d) => d !== existing) : prev, incoming, slot));
+              setActiveDocId(incoming.id);
             } catch {
               notify(`无法接收拖入的文档：${item.doc.name}`);
             }
@@ -1261,7 +1243,9 @@ export default function App() {
         await getCurrentWebview().onDragDropEvent(({ payload }) => {
           if (cancelled || payload.type === 'over') return;
           setIsDragging(payload.type === 'enter');
-          if (payload.type === 'drop') void openPaths(payload.paths);
+          if (payload.type === 'drop' && !imageDrop(
+            live.current.find((d) => d.id === activeDocIdRef.current), payload.paths,
+          )) void openPaths(payload.paths);
         })
       );
     };
@@ -1270,7 +1254,7 @@ export default function App() {
       cancelled = true;
       for (const unlisten of listeners) unlisten();
     };
-  }, [isTauri, sessionReady, openOrFocusDocs, notify, getActiveTabBarEl, getTabRects]);
+  }, [isTauri, sessionReady, openOrFocusDocs, notify, getActiveTabBarEl, getTabRects, live, imageDrop, setDocs, session]);
 
   const handleCreateByType = useCallback(
     async (extOrFilename: string) => {
@@ -1376,130 +1360,30 @@ export default function App() {
 
   const handleOpenSample = useCallback(
     async (sample: SampleFileDescriptor) => {
-      const existing = docs.find((d) => d.id === sample.id);
+      const existing = docs.find((d) => d.isSample && (d.sampleId ?? d.id) === sample.id);
       if (existing) {
         setActiveDocId(existing.id);
         return;
       }
-
       try {
-        if (sample.inlineText !== undefined) {
-          openOrFocusDocs([
-            {
-              id: sample.id,
-              name: sample.name,
-              extension: sample.extension,
-              format: sample.format,
-              textContent: sample.inlineText,
-              isDirty: false,
-              isSample: true,
-              lastModified: Date.now(),
-            },
-          ]);
-          return;
-        }
-
-        if (sample.inlineBase64 !== undefined) {
-          openOrFocusDocs([
-            {
-              id: sample.id,
-              name: sample.name,
-              extension: sample.extension,
-              format: sample.format,
-              binaryContent: decodeBase64ToBytes(sample.inlineBase64),
-              isDirty: false,
-              isSample: true,
-              lastModified: Date.now(),
-            },
-          ]);
-          return;
-        }
-
-        if (sample.inlineBytes !== undefined) {
-          openOrFocusDocs([
-            {
-              id: sample.id,
-              name: sample.name,
-              extension: sample.extension,
-              format: sample.format,
-              binaryContent: sample.inlineBytes(),
-              isDirty: false,
-              isSample: true,
-              lastModified: Date.now(),
-            },
-          ]);
-          return;
-        }
-
-        if (sample.url) {
+        const opened = restoreSample(sample.id);
+        if (!opened) return;
+        // Saving a sample turns the tab into a user's file. Reopening the
+        // original should never redirect edits back into that saved copy.
+        if (docs.some((doc) => doc.id === sample.id)) opened.id = crypto.randomUUID();
+        if (sample.url && opened.textContent === undefined && !opened.binaryContent) {
           const resp = await fetch(sample.url);
           if (!resp.ok) throw new Error(`示例文件加载失败 (${resp.status})`);
           if (isBinaryFormat(sample.format, sample.extension)) {
-            const buf = await resp.arrayBuffer();
-            openOrFocusDocs([
-              {
-                id: sample.id,
-                name: sample.name,
-                extension: sample.extension,
-                format: sample.format,
-                binaryContent: new Uint8Array(buf),
-                isDirty: false,
-                isSample: true,
-                lastModified: Date.now(),
-              },
-            ]);
-          } else {
-            const txt = await resp.text();
-            openOrFocusDocs([
-              {
-                id: sample.id,
-                name: sample.name,
-                extension: sample.extension,
-                format: sample.format,
-                textContent: txt,
-                isDirty: false,
-                isSample: true,
-                lastModified: Date.now(),
-              },
-            ]);
-          }
+            opened.binaryContent = new Uint8Array(await resp.arrayBuffer());
+          } else opened.textContent = await resp.text();
         }
+        openOrFocusDocs([opened]);
       } catch (err) {
         notify(err instanceof Error ? err.message : '无法加载示例文档');
       }
     },
     [docs, openOrFocusDocs, notify]
-  );
-
-  const handleSaveDoc = useCallback(
-    async (targetDoc: PaperlightDocument, forceDialog = false) => {
-      if (targetDoc.textContent === undefined && targetDoc.binaryContent === undefined) return;
-      try {
-        const res = await saveDocumentFile(targetDoc, { forceDialog });
-        const nextExt = getFileExtension(res.savedName);
-        const nextFormat = detectDocumentFormat(res.savedName);
-        setDocs((prev) =>
-          prev.map((d) =>
-            d.id === targetDoc.id
-              ? {
-                  ...d,
-                  name: res.savedName,
-                  path: res.savedPath || d.path,
-                  extension: nextExt,
-                  format: nextFormat,
-                  isSample: false,
-                  isDirty: false,
-                }
-              : d
-          )
-        );
-        notify(forceDialog ? `已另存为 ${res.savedName}` : `已保存 ${res.savedName}`);
-      } catch (err) {
-        if (err instanceof Error && err.message === 'CANCELLED') return;
-        notify(err instanceof Error ? err.message : '保存失败');
-      }
-    },
-    [notify]
   );
 
   const handleSaveCurrent = useCallback(async () => {
@@ -1509,6 +1393,7 @@ export default function App() {
 
   const handleDuplicateDoc = useCallback(
     (doc: PaperlightDocument) => {
+      if (doc.pendingRead) return notify('请先打开文档，等待读取完成后再创建副本');
       const dotIdx = doc.name.lastIndexOf('.');
       const stem = dotIdx > 0 ? doc.name.slice(0, dotIdx) : doc.name;
       const suffix = dotIdx > 0 ? doc.name.slice(dotIdx) : '';
@@ -1518,6 +1403,7 @@ export default function App() {
         id: `copy:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`,
         name: copyName,
         path: undefined,
+        diskVersion: undefined,
         isSample: false,
         isDirty: true,
         binaryContent: doc.binaryContent ? new Uint8Array(doc.binaryContent) : undefined,
@@ -1529,49 +1415,31 @@ export default function App() {
     [openOrFocusDocs, notify]
   );
 
-  const handleReloadDocFromDisk = useCallback(
-    async (doc: PaperlightDocument) => {
-      if (!doc.path || !isTauri) {
-        notify('仅磁盘本地文件支持重新加载');
-        return;
-      }
-      try {
-        const fresh = await readTauriFileByPath(doc.path);
-        setDocs((prev) =>
-          prev.map((d) => (d.id === doc.id ? { ...fresh, id: doc.id } : d))
-        );
-        notify(`已从磁盘重新加载 ${doc.name}`);
-      } catch (err) {
-        notify(err instanceof Error ? err.message : '重新加载失败');
-      }
-    },
-    [isTauri, notify]
-  );
-
-  const handleReloadAllDiskDocs = useCallback(async () => {
-    if (!isTauri) {
-      notify('浏览器模式下无需重新加载磁盘文件');
+  const reloadDocs = useCallback(async (id?: string) => {
+    const targets = live.current.filter((d) => d.path && (!id || d.id === id));
+    if (!isTauri || !targets.length) {
+      notify('当前没有可重新加载的磁盘文件');
       return;
     }
+    if (!(await confirmChanges(targets, '重新加载'))) return;
     let count = 0;
-    const updated = await Promise.all(
-      docs.map(async (d) => {
-        if (!d.path) return d;
-        try {
-          const fresh = await readTauriFileByPath(d.path);
-          count += 1;
-          return { ...fresh, id: d.id };
-        } catch {
-          return d;
-        }
-      })
-    );
-    setDocs(updated);
-    if (folderPath) {
-      await handleRefreshFolder();
-    }
-    notify(count > 0 ? `已从磁盘刷新 ${count} 个本地文件` : '当前没有需要刷新的磁盘文件');
-  }, [docs, folderPath, handleRefreshFolder, isTauri, notify]);
+    await Promise.all(targets.map(async (target) => {
+      const current = live.current.find((d) => d.id === target.id);
+      if (!current?.path) return;
+      try {
+        const fresh = await readTauriFileByPath(current.path);
+        if (!live.current.includes(current)) return;
+        setDocs((prev) => prev.map((d) => d === current
+          ? { ...fresh, id: d.id, generation: (d.generation ?? 0) + 1 } : d));
+        count++;
+      } catch { /* Leave the original tab and any edits intact. */ }
+    }));
+    if (!id && folderPath) await handleRefreshFolder();
+    notify(count === targets.length ? `已重新加载 ${count} 个文档` : '部分文档无法重新加载或有新更改，已保留原内容');
+  }, [live, setDocs, isTauri, confirmChanges, folderPath, handleRefreshFolder, notify]);
+
+  const handleReloadDocFromDisk = useCallback((doc: PaperlightDocument) => reloadDocs(doc.id), [reloadDocs]);
+  const handleReloadAllDiskDocs = useCallback(() => reloadDocs(), [reloadDocs]);
 
   const handleRenameConfirm = useCallback(
     async (nextName: string) => {
@@ -1581,17 +1449,22 @@ export default function App() {
       if (nextName === target.currentName) return;
 
       try {
+        if (!target.isDir) assertCompatibleExtension(target.currentName, nextName);
         if (target.kind === 'folderEntry' && target.path && isTauri) {
-          const newPath = await renameLocalFile(target.path, nextName);
+          const oldPath = target.path;
+          const newPath = await renameLocalFile(oldPath, nextName);
           const nextExt = getFileExtension(nextName);
           const nextFormat = detectDocumentFormat(nextName);
-          setDocs((prev) =>
-            prev.map((d) =>
-              d.path === target.path
-                ? { ...d, name: nextName, path: newPath, extension: nextExt, format: nextFormat }
-                : d
-            )
-          );
+          setDocs((prev) => prev.map((d) => {
+            if (!d.path) return d;
+            if (target.isDir) {
+              const prefix = oldPath + (oldPath.includes('\\') ? '\\' : '/');
+              return pathKey(d.path).startsWith(pathKey(prefix))
+                ? { ...d, path: newPath + d.path.slice(oldPath.length) } : d;
+            }
+            return pathKey(d.path) === pathKey(oldPath)
+              ? { ...d, name: nextName, path: newPath, extension: nextExt, format: nextFormat } : d;
+          }));
           await handleRefreshFolder();
           notify(`已重命名为 ${nextName}`);
           return;
@@ -1630,48 +1503,46 @@ export default function App() {
         notify(err instanceof Error ? err.message : '重命名失败');
       }
     },
-    [renameTarget, docs, isTauri, folderPath, handleRefreshFolder, notify]
+    [renameTarget, docs, isTauri, folderPath, handleRefreshFolder, notify, setDocs]
   );
 
   const handleExportHtml = useCallback(
-    (targetDoc?: PaperlightDocument) => {
+    async (targetDoc?: PaperlightDocument) => {
       const doc = targetDoc || activeDoc;
       if (!doc || doc.format !== 'markdown') return;
-      const htmlBody = markdownToHtml(doc.textContent || '');
-      const full = buildExportHtml(doc.name, htmlBody);
-      triggerBlobDownload(
-        new Blob([full], { type: 'text/html;charset=utf-8' }),
-        doc.name.replace(/\.[^.]+$/, '') + '.html'
-      );
-      notify('已导出独立 HTML 文件');
+      if (doc.pendingRead) return notify('请先打开文档，等待读取完成后再导出');
+      try {
+        const { buildMarkdownExportHtml } = await import('./utils/markdownCodec');
+        const full = await buildMarkdownExportHtml(doc.name, doc.textContent ?? '', doc.path);
+        triggerBlobDownload(
+          new Blob([full], { type: 'text/html;charset=utf-8' }),
+          doc.name.replace(/\.[^.]+$/, '') + '.html'
+        );
+        notify('已导出独立 HTML 文件');
+      } catch (err) {
+        notify(err instanceof Error ? err.message : '导出失败');
+      }
     },
     [activeDoc, notify]
   );
 
-  const handleCloseDoc = useCallback(
-    (id: string) => {
-      setDocs((prev) => {
-        const idx = prev.findIndex((d) => d.id === id);
-        const next = prev.filter((d) => d.id !== id);
-        if (activeDocId === id) {
-          const fallback = next[Math.min(idx, next.length - 1)] || null;
-          setActiveDocId(fallback ? fallback.id : null);
-        }
-        return next;
-      });
-    },
-    [activeDocId]
-  );
-
-  const handleCloseOthers = useCallback((keepId: string) => {
-    setDocs((prev) => prev.filter((d) => d.id === keepId));
-    setActiveDocId(keepId);
-  }, []);
-
-  const handleCloseAll = useCallback(() => {
-    setDocs([]);
-    setActiveDocId(null);
-  }, []);
+  const closeTabs = useCallback(async (filter: (doc: PaperlightDocument) => boolean, keepId?: string) => {
+    const targets = live.current.filter(filter);
+    if (!(await confirmChanges(targets, '关闭'))) return;
+    const closing = new Set(targets.map((doc) => doc.id));
+    rememberClosed(live.current.filter((doc) => closing.has(doc.id)));
+    const index = live.current.findIndex((doc) => doc.id === activeDocId);
+    const next = live.current.filter((d) => !closing.has(d.id));
+    setDocs(next);
+    if (keepId) setActiveDocId(keepId);
+    else if (activeDocId && closing.has(activeDocId)) {
+      setActiveDocId(next[Math.min(index, next.length - 1)]?.id ?? null);
+    }
+    void checkpoint(next).catch(warnRecovery);
+  }, [activeDocId, checkpoint, confirmChanges, live, setDocs, warnRecovery, rememberClosed]);
+  const handleCloseDoc = useCallback((id: string) => closeTabs((d) => d.id === id), [closeTabs]);
+  const handleCloseOthers = useCallback((id: string) => closeTabs((d) => d.id !== id, id), [closeTabs]);
+  const handleCloseAll = useCallback(() => closeTabs(() => true), [closeTabs]);
 
   const openDocContextMenu = useCallback(
     (e: React.MouseEvent, doc: PaperlightDocument) => {
@@ -1711,6 +1582,7 @@ export default function App() {
           },
           {
             id: 'ctx-duplicate',
+            disabled: doc.pendingRead,
             label: '创建副本',
             icon: <CopyPlus size={14} />,
             onClick: () => handleDuplicateDoc(doc),
@@ -1738,6 +1610,7 @@ export default function App() {
         if (doc.format === 'markdown') {
           items.push({
             id: 'ctx-export-html',
+            disabled: doc.pendingRead,
             label: '导出为独立 HTML',
             icon: <FileCode2 size={14} />,
             onClick: () => handleExportHtml(doc),
@@ -1851,6 +1724,7 @@ export default function App() {
           onClick: () =>
             setRenameTarget({
               kind: 'folderEntry',
+              isDir: entry.isDir,
               path: entry.path,
               currentName: entry.name,
             }),
@@ -1918,33 +1792,13 @@ export default function App() {
     [handleOpenFiles, handleReloadAllDiskDocs, isTauri]
   );
 
-  const handleUpdateText = useCallback((docId: string, nextText: string) => {
-    setDocs((prev) =>
-      prev.map((d) =>
-        d.id === docId
-          ? { ...d, textContent: nextText, isDirty: true, lastModified: Date.now() }
-          : d
-      )
-    );
-  }, []);
+  const handleUpdateText = useCallback((docId: string, textContent: string) => {
+    setDocs((prev) => prev.map((d) => d.id === docId ? withEdit(d, { textContent }) : d));
+  }, [setDocs]);
 
-  const handleSyncSpreadsheetContent = useCallback(
-    (docId: string, payload: { text?: string; binary?: Uint8Array; markDirty?: boolean }) => {
-      setDocs((prev) =>
-        prev.map((d) => {
-          if (d.id !== docId) return d;
-          return {
-            ...d,
-            textContent: payload.text !== undefined ? payload.text : d.textContent,
-            binaryContent: payload.binary !== undefined ? payload.binary : d.binaryContent,
-            isDirty: payload.markDirty ? true : d.isDirty,
-            lastModified: Date.now(),
-          };
-        })
-      );
-    },
-    []
-  );
+  const handleWorkbookChange = useCallback((docId: string, sheets: SheetModel[]) => {
+    setDocs((prev) => prev.map((d) => d.id === docId && d.sheets !== sheets ? withEdit(d, { sheets }) : d));
+  }, [setDocs]);
 
   const handleConvertToMarkdown = useCallback(
     (title: string, markdown: string) => {
@@ -1964,16 +1818,50 @@ export default function App() {
     [openOrFocusDocs, notify]
   );
 
+  const printCurrent = useCallback(() => {
+    if (activeDoc?.format === 'pdf') {
+      if (!pdfPrint.current) return notify('请等待 PDF 加载完成');
+      void pdfPrint.current().catch(() => notify('无法准备全部 PDF 页面，请重试'));
+    } else window.print();
+  }, [activeDoc?.format, notify]);
+
+  const { right: rightDoc, show: showPanel, find: findInDocument } = tools;
   // Global keyboard shortcuts (WPS Office compatible)
   useEffect(() => {
+    // CodeMirror's Ctrl+/ toggles a line comment. Intercept the app shortcut
+    // before the editor sees it so switching modes never changes source text.
+    const toggleSource = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.isComposing || document.querySelector('.pl-modal-backdrop, dialog[open]')) return;
+      const key = e.key.toLowerCase();
+      const inRight = (e.target as HTMLElement)?.closest?.('.pl-split-notes');
+      const doc = inRight ? rightDoc : activeDoc;
+      if (key === 'f' || key === 'h' || (key === 't' && e.shiftKey) || (inRight && ['s', 'w', 'f4'].includes(key))) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (key === 'f' && e.shiftKey) showPanel('search');
+        else if (key === 't') void reopen();
+        else if (doc && (key === 'w' || key === 'f4')) void handleCloseDoc(doc.id);
+        else if (doc && key === 's') void handleSaveDoc(doc, e.shiftKey);
+        else if (doc) findInDocument(doc.id, undefined, key === 'h');
+        return;
+      }
+      if (inRight) return;
+      if (activeDoc?.format !== 'markdown' || !(e.metaKey || e.ctrlKey) ||
+          e.key !== '/' || e.isComposing || document.querySelector('.pl-unsaved-dialog[open]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setSourceMode((value) => !value);
+    };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('.pl-unsaved-dialog[open], .pl-update-modal')) return;
       const mod = e.metaKey || e.ctrlKey;
 
       // F12: Save As (classic WPS / Office shortcut)
       if (e.key === 'F12' && !mod && !e.altKey) {
-        if (activeDoc) {
+        const doc = (e.target as HTMLElement)?.closest?.('.pl-split-notes') ? rightDoc : activeDoc;
+        if (doc) {
           e.preventDefault();
-          handleSaveDoc(activeDoc, true);
+          handleSaveDoc(doc, true);
         }
         return;
       }
@@ -2015,20 +1903,19 @@ export default function App() {
         }
       } else if (key === 'p') {
         e.preventDefault();
-        window.print();
-      } else if (e.key === '/') {
-        if (activeDoc?.format === 'markdown') {
-          e.preventDefault();
-          setSourceMode((v) => !v);
-        }
+        printCurrent();
       } else if (e.key === '\\') {
         e.preventDefault();
         setSidebarOpen((v) => !v);
       }
     };
+    window.addEventListener('keydown', toggleSource, true);
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeDoc, activeDocId, docs, handleCloseDoc, handleOpenFiles, handleSaveCurrent, handleSaveDoc]);
+    return () => {
+      window.removeEventListener('keydown', toggleSource, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [activeDoc, activeDocId, docs, handleCloseDoc, handleOpenFiles, handleSaveCurrent, handleSaveDoc, printCurrent, reopen, rightDoc, showPanel, findInDocument]);
 
   // Global drag & drop support
   const onDragEnter = (e: React.DragEvent) => {
@@ -2052,7 +1939,7 @@ export default function App() {
     setIsDragging(false);
     if (isTauri) return;
     const files = Array.from(e.dataTransfer.files || []);
-    if (files.length === 0) return;
+    if (files.length === 0 || imageDrop(activeDoc ?? undefined, undefined, files)) return;
     try {
       const loaded = await Promise.all(files.map(readBrowserFile));
       openOrFocusDocs(loaded);
@@ -2064,6 +1951,13 @@ export default function App() {
 
   const paletteActions = useMemo<PaletteAction[]>(() => {
     const base: PaletteAction[] = [
+      { id: 'global-search', category: '查找', label: '跨文档搜索', shortcut: 'Ctrl+Shift+F', run: () => tools.show('search') },
+      { id: 'reading-notes', category: '阅读', label: '书签与批注', run: () => tools.show('notes') },
+      { id: 'reading-split', category: '阅读', label: tools.right ? '关闭分屏' : '分屏阅读与笔记', run: tools.toggleSplit },
+      { id: 'reopen', category: '文件', label: '重新打开已关闭的标签', shortcut: 'Ctrl+Shift+T', run: reopen },
+      ...docs.map((doc) => ({ id: 'doc:' + doc.id, label: doc.name, category: '已打开', run: () => setActiveDocId(doc.id) })),
+      ...tools.library.recent.filter((item) => item.path && !docs.some((doc) => doc.path === item.path))
+        .map((item) => ({ id: 'recent:' + item.id, label: item.name, category: '最近文件', run: () => tools.library.visit(item) })),
       {
         id: 'act-new',
         category: '文档',
@@ -2108,7 +2002,7 @@ export default function App() {
         category: '文档',
         label: '打印 / 另存为 PDF',
         shortcut: 'Ctrl+P',
-        run: () => window.print(),
+        run: () => printCurrent(),
       },
       {
         id: 'act-settings',
@@ -2177,6 +2071,8 @@ export default function App() {
     handleSaveCurrent,
     handleSaveDoc,
     handleOpenSample,
+    printCurrent,
+    docs, tools, reopen,
     sourceMode,
     sidebarOpen,
     focusMode,
@@ -2185,7 +2081,7 @@ export default function App() {
   ]);
 
   const handleOutlineClick = (item: OutlineItem) => {
-    setScrollTarget({ id: item.id, index: item.targetIndex, nonce: Date.now() });
+    setScrollTarget({ docId: activeDocId, id: item.id, index: item.targetIndex, nonce: Date.now() });
   };
 
   const activeInsertSlot =
@@ -2352,6 +2248,11 @@ export default function App() {
 
           {/* Right Utility Actions */}
           <div className="pl-topbar-actions">
+            {activeDoc && <button type="button" className="pl-icon-btn" title="查找当前文档 (Ctrl+F)"
+              onClick={() => tools.find(activeDoc.id)}><Search size={15}/></button>}
+            {activeDoc && <button type="button" className={`pl-icon-btn ${tools.right ? 'is-active' : ''}`}
+              title={tools.right ? '收起右侧分屏' : '分屏阅读与笔记'}
+              onClick={tools.toggleSplit}><Columns2 size={15}/></button>}
             <button
               type="button"
               className={`pl-icon-btn ${tabLayout === 'wrap' ? 'is-active' : ''}`}
@@ -2450,7 +2351,7 @@ export default function App() {
                       className="pl-popover-item"
                       onClick={() => {
                         setExportOpen(false);
-                        window.print();
+                        printCurrent();
                       }}
                     >
                       <span>打印 / 另存为 PDF</span>
@@ -2697,7 +2598,7 @@ export default function App() {
       </header>
 
       {/* Main Workspace */}
-      <div className="pl-workspace">
+      <div className="pl-workspace" inert={updateModalOpen}>
         {/* Left Sidebar */}
         <aside className={`pl-sidebar ${sidebarOpen ? '' : 'is-collapsed'}`}>
           <div className="pl-sidebar-header">
@@ -2717,10 +2618,19 @@ export default function App() {
               <ListTree size={13} />
               大纲
             </button>
+            <button className={`pl-sidebar-tab ${sidebarTab === 'search' ? 'is-active' : ''}`}
+              title="跨文档搜索 (Ctrl+Shift+F)" onClick={() => tools.show('search')}><Search size={13}/>搜索</button>
+            <button className={`pl-sidebar-tab ${sidebarTab === 'notes' ? 'is-active' : ''}`}
+              title="书签与批注" onMouseDown={(e) => e.preventDefault()} onClick={() => tools.show('notes')}><BookMarked size={13}/>批注</button>
           </div>
 
           <div className="pl-sidebar-body" onContextMenu={openSidebarContextMenu}>
-            {sidebarTab === 'files' ? (
+            {sidebarTab === 'search' ? <WorkspaceSearch docs={docs} folder={folderPath}
+              jump={tools.jumpSearch} nonce={tools.searchNonce} /> :
+              sidebarTab === 'notes' ? <NotePanel active={activeDoc} notes={tools.annotations.notes}
+                create={tools.makeNote} jump={tools.jumpNote} save={tools.annotations.put}
+                remove={tools.annotations.remove} excerpt={tools.excerpt} /> :
+              sidebarTab === 'files' ? (
               <>
                 {/* Opened Folder (Tauri desktop) — Collapsible + Recursive Subfolders */}
                 {folderRoot && (
@@ -2887,6 +2797,7 @@ export default function App() {
                     </div>
                   ))}
 
+                <RecentFiles library={tools.library} />
                 {/* Multi-Format Sample Library — Collapsible & Hideable */}
                 {showSamples && (
                   <>
@@ -2907,7 +2818,7 @@ export default function App() {
                           <button
                             key={sample.id}
                             type="button"
-                            className={`pl-file-item ${activeDocId === sample.id ? 'is-active' : ''}`}
+                            className={`pl-file-item ${activeDoc?.isSample && (activeDoc.sampleId ?? activeDoc.id) === sample.id ? 'is-active' : ''}`}
                             onClick={() => handleOpenSample(sample)}
                           >
                             <FormatIcon format={sample.format} />
@@ -3037,10 +2948,17 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <ViewerErrorBoundary resetKey={activeDoc.id}>
+            activeDoc.pendingRead ? <div className="pl-viewer-pending" role="status">正在打开文档…</div> :
+            <ViewerErrorBoundary key={`${activeDoc.id}:${activeDoc.generation ?? 0}`}>
               {activeDoc.format === 'markdown' ? (
                 <MarkdownEditor
+                  key={activeDoc.id}
+                  readingKey={tools.readingKey}
+                  findRequest={tools.request}
                   docId={activeDoc.id}
+                  documentPath={activeDoc.path}
+                  onCitation={tools.citation}
+                  imageDropRequest={tools.drop}
                   content={activeDoc.textContent || ''}
                   sourceMode={sourceMode}
                   focusMode={focusMode}
@@ -3050,28 +2968,38 @@ export default function App() {
                   onOutlineChange={setOutline}
                   onStatsChange={setStats}
                   scrollToHeadingId={scrollTarget?.id}
+                  scrollNonce={scrollTarget?.nonce}
                 />
               ) : activeDoc.format === 'docx' && activeDoc.binaryContent ? (
                 <DocxViewer
                   key={activeDoc.id}
+                  readingKey={tools.readingKey}
+                  findRequest={tools.request}
                   name={activeDoc.name}
                   binary={activeDoc.binaryContent}
                   onOutlineChange={setOutline}
                   onStatsChange={setStats}
                   onConvertToMarkdown={handleConvertToMarkdown}
                   scrollToHeadingId={scrollTarget?.id}
+                  scrollNonce={scrollTarget?.nonce}
                 />
               ) : activeDoc.format === 'pdf' && activeDoc.binaryContent ? (
                 <PdfViewer
                   key={activeDoc.id}
+                  readingKey={tools.readingKey}
+                  findRequest={tools.request}
                   binary={activeDoc.binaryContent}
                   onOutlineChange={setOutline}
                   onStatsChange={setStats}
                   scrollToPage={scrollTarget?.index}
+                  printRef={pdfPrint}
+                  scrollNonce={scrollTarget?.nonce}
                 />
               ) : activeDoc.format === 'presentation' && activeDoc.binaryContent ? (
                 <PresentationViewer
                   key={activeDoc.id}
+                  readingKey={tools.readingKey}
+                  findRequest={tools.request}
                   name={activeDoc.name}
                   extension={activeDoc.extension}
                   binary={activeDoc.binaryContent}
@@ -3079,24 +3007,31 @@ export default function App() {
                   onStatsChange={setStats}
                   onConvertToMarkdown={handleConvertToMarkdown}
                   scrollToSlide={scrollTarget?.index}
+                  scrollNonce={scrollTarget?.nonce}
                 />
               ) : activeDoc.format === 'spreadsheet' ? (
                 <SpreadsheetViewer
                   key={activeDoc.id}
+                  textEncoding={activeDoc.textEncoding}
+                  findRequest={tools.request}
                   name={activeDoc.name}
                   extension={activeDoc.extension}
                   textContent={activeDoc.textContent}
                   binaryContent={activeDoc.binaryContent}
-                  onContentSync={(payload) => handleSyncSpreadsheetContent(activeDoc.id, payload)}
+                  initialSheets={activeDoc.sheets}
+                  onWorkbookChange={(sheets) => handleWorkbookChange(activeDoc.id, sheets)}
                   onOutlineChange={setOutline}
                   onStatsChange={setStats}
                   onConvertToMarkdown={handleConvertToMarkdown}
                   onNotify={notify}
                   selectedSheetIndex={scrollTarget?.index}
+                  scrollNonce={scrollTarget?.nonce}
                 />
               ) : activeDoc.format === 'json' || activeDoc.format === 'yaml' ? (
                 <StructuredDataViewer
                   key={activeDoc.id}
+                  readingKey={tools.readingKey}
+                  findRequest={tools.request}
                   format={activeDoc.format}
                   content={activeDoc.textContent || ''}
                   onChange={(next) => handleUpdateText(activeDoc.id, next)}
@@ -3107,6 +3042,8 @@ export default function App() {
               ) : activeDoc.format === 'html' ? (
                 <HtmlViewer
                   key={activeDoc.id}
+                  readingKey={tools.readingKey}
+                  findRequest={tools.request}
                   content={activeDoc.textContent || ''}
                   onChange={(next) => handleUpdateText(activeDoc.id, next)}
                   onOutlineChange={setOutline}
@@ -3115,14 +3052,19 @@ export default function App() {
               ) : activeDoc.format === 'epub' && activeDoc.binaryContent ? (
                 <EpubViewer
                   key={activeDoc.id}
+                  readingKey={tools.readingKey}
+                  findRequest={tools.request}
                   binary={activeDoc.binaryContent}
                   onOutlineChange={setOutline}
                   onStatsChange={setStats}
                   selectedChapterIndex={scrollTarget?.index}
+                  scrollNonce={scrollTarget?.nonce}
                 />
               ) : (
                 <TextCodeViewer
                   key={activeDoc.id}
+                  readingKey={tools.readingKey}
+                  findRequest={tools.request}
                   extension={activeDoc.extension}
                   content={activeDoc.textContent || ''}
                   onChange={(next) => handleUpdateText(activeDoc.id, next)}
@@ -3134,7 +3076,17 @@ export default function App() {
             </ViewerErrorBoundary>
           )}
         </main>
+        {tools.right && activeDoc && <SplitPane doc={tools.right} active={activeDoc} docs={docs}
+          setDoc={tools.setRightId} create={() => tools.create()} swap={tools.swap}
+          save={handleSaveDoc} change={handleUpdateText} convert={handleConvertToMarkdown}
+          onCitation={tools.citation} request={tools.sideRequest} />}
       </div>
+      {tools.quick && <div className="pl-quick-quote" style={{ left: tools.quick.x, top: tools.quick.y }}
+        onMouseDown={(e) => e.preventDefault()}>
+        <button onClick={() => tools.makeNote('highlight')}>划线</button>
+        <button onClick={() => tools.makeNote('note')}><MessageSquareText size={13}/>批注</button>
+        <button onClick={() => tools.makeNote('excerpt')}>摘录到笔记</button>
+      </div>}
 
       {/* Subtle Bottom Status Bar */}
       <footer className="pl-statusbar">
@@ -3266,6 +3218,7 @@ export default function App() {
       {/* Software Update Modal */}
       <UpdateModal
         open={updateModalOpen}
+        beforeInstall={beforeExit}
         initialResult={updateResult}
         onClose={() => setUpdateModalOpen(false)}
         onResultUpdate={setUpdateResult}
@@ -3314,6 +3267,7 @@ export default function App() {
         </div>
       )}
 
+      {prompt && <UnsavedDialog {...prompt} />}
       {/* Toast Notification */}
       {toast && <div className="pl-toast">{toast}</div>}
     </div>

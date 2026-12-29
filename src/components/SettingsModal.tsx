@@ -208,7 +208,7 @@ export function SettingsModal({
             <div className="pl-settings-row">
               <div>
                 <div className="pl-settings-label">启动时恢复上次打开的文件</div>
-                <div className="pl-settings-desc">自动记住已打开的本地文档路径与未保存草稿</div>
+                <div className="pl-settings-desc">记住上次打开的标签。异常退出前备份的未保存草稿将独立恢复。</div>
               </div>
               <button
                 type="button"

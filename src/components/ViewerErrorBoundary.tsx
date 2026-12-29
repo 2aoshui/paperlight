@@ -1,7 +1,6 @@
 import { Component, Suspense, type ErrorInfo, type ReactNode } from 'react';
 
 interface Props {
-  resetKey: string;
   children: ReactNode;
 }
 
@@ -14,12 +13,6 @@ export class ViewerErrorBoundary extends Component<Props, State> {
 
   static getDerivedStateFromError(error: Error): State {
     return { errorMessage: error.message || '文档渲染出现异常' };
-  }
-
-  componentDidUpdate(prevProps: Props) {
-    if (prevProps.resetKey !== this.props.resetKey && this.state.errorMessage) {
-      this.setState({ errorMessage: null });
-    }
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {

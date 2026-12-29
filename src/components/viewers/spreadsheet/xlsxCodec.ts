@@ -1,20 +1,23 @@
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
-import { createWorkbookEvaluator } from './formulaEngine';
+import { createWorkbookEvaluator } from './formulaEngine.ts';
+import { parseDelimited, serializeDelimited } from './delimited.ts';
 import {
   cellKey,
   coordToA1,
   DEFAULT_COL_WIDTH,
   DEFAULT_ROW_HEIGHT,
+  isFormulaCell,
   MIN_GRID_COLS,
   MIN_GRID_ROWS,
+  parseCellKey,
   type CellData,
   type CellFormat,
   type CellNumberFormat,
   type CellRange,
   type SheetModel,
   type WorkbookModel,
-} from './types';
+} from './types.ts';
 
 // ============================================================================
 // OOXML Style Reader (reads cell styles from xl/styles.xml + sheet*.xml)
@@ -42,16 +45,53 @@ function numFmtCodeToKind(code?: string): CellNumberFormat | undefined {
   return undefined;
 }
 
-async function readXlsxStylesMap(binary: Uint8Array): Promise<Map<number, Record<string, CellFormat>>> {
+async function readXlsxStylesMap(binary: Uint8Array, frozenRows: number[]): Promise<Map<number, Record<string, CellFormat>>> {
   const sheetStyles = new Map<number, Record<string, CellFormat>>();
   if (binary.length < 4 || binary[0] !== 0x50 || binary[1] !== 0x4b) return sheetStyles;
 
   try {
     const zip = await JSZip.loadAsync(binary);
     const stylesFile = zip.file('xl/styles.xml');
-    if (!stylesFile) return sheetStyles;
+    const xfs = stylesFile && typeof DOMParser !== 'undefined'
+      ? parseStyles(parseXml(await stylesFile.async('string')))
+      : [];
+    const hasStyles = xfs.some((xf) => Object.keys(xf).length > 0);
 
-    const stylesXml = parseXml(await stylesFile.async('string'));
+    const sheetPaths = worksheetPaths(zip);
+    for (let sIdx = 0; sIdx < sheetPaths.length; sIdx++) {
+      const sf = zip.file(sheetPaths[sIdx]);
+      if (!sf) continue;
+      const xml = await sf.async('string');
+      const pane = xml.match(/<(?:\w+:)?pane\b[^>]*>/)?.[0];
+      if (pane && /\bstate=["']frozen(?:Split)?["']/.test(pane)) {
+        frozenRows[sIdx] = Number(pane.match(/\bySplit=["'](\d+)["']/)?.[1] || 0);
+      }
+      if (!hasStyles) continue;
+      const cNodes = parseXml(xml).getElementsByTagName('c');
+      const map: Record<string, CellFormat> = {};
+      for (let i = 0; i < cNodes.length; i++) {
+        const c = cNodes[i];
+        const ref = c.getAttribute('r');
+        const sAttr = c.getAttribute('s');
+        if (!ref || sAttr === null) continue;
+        const xf = xfs[Number(sAttr)];
+        if (xf && Object.keys(xf).length > 0) map[ref] = xf;
+      }
+      sheetStyles.set(sIdx, map);
+    }
+  } catch {
+    // Gracefully ignore malformed style XML and still show data
+  }
+  return sheetStyles;
+}
+
+function worksheetPaths(zip: JSZip): string[] {
+  return Object.keys(zip.files)
+    .filter((p) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(p))
+    .sort((a, b) => Number(a.match(/sheet(\d+)/i)?.[1]) - Number(b.match(/sheet(\d+)/i)?.[1]));
+}
+
+function parseStyles(stylesXml: Document): CellFormat[] {
 
     // 1. Custom numFmts
     const numFmts: Record<number, string> = {
@@ -177,43 +217,27 @@ async function readXlsxStylesMap(binary: Uint8Array): Promise<Map<number, Record
       }
     }
 
-    // 6. Map worksheet XML files in order
-    const sheetPaths = Object.keys(zip.files)
-      .filter((p) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(p))
-      .sort((a, b) => {
-        const na = Number(a.match(/sheet(\d+)/i)?.[1] || 0);
-        const nb = Number(b.match(/sheet(\d+)/i)?.[1] || 0);
-        return na - nb;
-      });
-
-    for (let sIdx = 0; sIdx < sheetPaths.length; sIdx++) {
-      const sf = zip.file(sheetPaths[sIdx]);
-      if (!sf) continue;
-      const sXml = parseXml(await sf.async('string'));
-      const cNodes = sXml.getElementsByTagName('c');
-      const map: Record<string, CellFormat> = {};
-      for (let i = 0; i < cNodes.length; i++) {
-        const c = cNodes[i];
-        const ref = c.getAttribute('r');
-        const sAttr = c.getAttribute('s');
-        if (!ref || sAttr === null) continue;
-        const xf = xfs[Number(sAttr)];
-        if (xf && Object.keys(xf).length > 0) {
-          map[ref] = xf;
-        }
-      }
-      sheetStyles.set(sIdx, map);
-    }
-  } catch {
-    // Gracefully ignore malformed style XML and still show data
-  }
-
-  return sheetStyles;
+    return xfs;
 }
 
 // ============================================================================
 // Import Workbook (.xlsx / .xls / .ods / .csv / .tsv)
 // ============================================================================
+
+// SheetJS 0.18 reads <author> as raw XML bytes even when it correctly decodes
+// the note text. Decode once on import so writing a copy does not corrupt names.
+function decodeAuthor(name: string): string {
+  if (/[\u0080-\u00ff]/.test(name) && !/[\u0100-\uffff]/.test(name)) {
+    try {
+      const bytes = Uint8Array.from(name, (ch) => ch.charCodeAt(0));
+      name = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      // Already a Unicode author name.
+    }
+  }
+  return name.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+}
 
 export async function parseWorkbookFromInput(
   extension: string,
@@ -221,7 +245,12 @@ export async function parseWorkbookFromInput(
   textContent?: string
 ): Promise<WorkbookModel> {
   const ext = extension.toLowerCase();
+  if (ext === 'csv' || ext === 'tsv') {
+    const text = textContent ?? new TextDecoder('utf-8', { ignoreBOM: true }).decode(binaryContent);
+    return { sheets: [parseDelimited(text, ext === 'tsv' ? '\t' : ',')] };
+  }
   let wb: XLSX.WorkBook;
+  const frozenRows: number[] = [];
   let stylesBySheet = new Map<number, Record<string, CellFormat>>();
 
   if (binaryContent) {
@@ -232,14 +261,10 @@ export async function parseWorkbookFromInput(
       cellStyles: true,
     });
     if (ext === 'xlsx') {
-      stylesBySheet = await readXlsxStylesMap(binaryContent);
+      stylesBySheet = await readXlsxStylesMap(binaryContent, frozenRows);
     }
   } else {
-    if (ext === 'tsv') {
-      wb = XLSX.read(textContent || '', { type: 'string', FS: '\t' });
-    } else {
-      wb = XLSX.read(textContent || '', { type: 'string' });
-    }
+    wb = XLSX.read(textContent || '', { type: 'string' });
   }
 
   const sheets: SheetModel[] = wb.SheetNames.map((sheetName, sIdx) => {
@@ -274,10 +299,15 @@ export async function parseWorkbookFromInput(
         if (inferred) fmt.numFmt = inferred;
       }
 
-      if (raw !== '' || Object.keys(fmt).length > 0) {
+      if (raw !== '' || Object.keys(fmt).length > 0 || cellObj.c || cellObj.l || cellObj.t === 's') {
+        const { t, v, f, c, l, z, w } = cellObj;
+        if (c && ext === 'xlsx') {
+          for (const note of c) if (note.a && !note.T) note.a = decodeAuthor(note.a);
+        }
         cells[cellKey(pos.r, pos.c)] = {
           raw,
           format: Object.keys(fmt).length > 0 ? fmt : undefined,
+          source: { raw, xlsx: { t, v, f, c, l, z, w }, numFmt: fmt.numFmt },
         };
       }
     }
@@ -321,7 +351,8 @@ export async function parseWorkbookFromInput(
       colWidths,
       rowHeights,
       merges,
-      frozenRows: 0,
+      frozenRows: frozenRows[sIdx] || 0,
+      autoFilter: ws['!autofilter']?.ref,
     };
   });
 
@@ -369,6 +400,12 @@ function numFmtIdFor(numFmt?: CellNumberFormat): number {
   }
 }
 
+function originalNumberFormat(cell: CellData): string | undefined {
+  const { source } = cell;
+  const z = source?.xlsx?.z;
+  if (typeof z === 'string' && z !== 'General' && source?.numFmt === cell.format?.numFmt) return z;
+}
+
 export async function serializeWorkbookToXlsx(workbook: WorkbookModel): Promise<Uint8Array> {
   const wb = XLSX.utils.book_new();
   const evaluator = createWorkbookEvaluator(workbook.sheets);
@@ -379,18 +416,25 @@ export async function serializeWorkbookToXlsx(workbook: WorkbookModel): Promise<
     let maxC = 0;
     let hasAny = false;
 
-    for (const [k, cell] of Object.entries(sheet.cells)) {
-      if (!cell || (cell.raw === '' && !cell.format)) continue;
-      const [r, c] = k.split(',').map(Number);
+    for (const k in sheet.cells) {
+      const cell = sheet.cells[k];
+      const original = cell?.source?.xlsx;
+      if (!cell || (cell.raw === '' && !cell.format && !original)) continue;
+      const { row: r, col: c } = parseCellKey(k);
       if (r > maxR) maxR = r;
       if (c > maxC) maxC = c;
       hasAny = true;
 
       const addr = coordToA1(r, c);
-      const evalVal = evaluator.getValue(sIdx, r, c);
-      const cellObj: XLSX.CellObject = { t: 's', v: '' };
+      const cellObj: XLSX.CellObject = { t: 's', v: cell.raw };
+      if (original?.l) cellObj.l = { ...original.l };
+      if (original?.c) cellObj.c = structuredClone(original.c);
 
-      if (cell.raw.startsWith('=')) {
+      if (original && !original.f && original.t !== 'z' && cell.raw === cell.source?.raw) {
+        cellObj.t = original.t;
+        cellObj.v = original.v;
+      } else if (isFormulaCell(cell)) {
+        const evalVal = evaluator.getValue(sIdx, r, c);
         cellObj.f = cell.raw.slice(1);
         if (typeof evalVal === 'number') {
           cellObj.t = 'n';
@@ -402,18 +446,20 @@ export async function serializeWorkbookToXlsx(workbook: WorkbookModel): Promise<
           cellObj.t = 's';
           cellObj.v = evalVal === null ? '' : String(evalVal);
         }
-      } else if (typeof evalVal === 'number' && !/[¥$€£%,]/.test(cell.raw)) {
-        cellObj.t = 'n';
-        cellObj.v = evalVal;
-      } else if (typeof evalVal === 'boolean') {
-        cellObj.t = 'b';
-        cellObj.v = evalVal;
       } else {
-        cellObj.t = 's';
-        cellObj.v = cell.raw;
+        const value = evaluator.getValue(sIdx, r, c);
+        if (typeof value === 'number' && !/[¥$€£%,]/.test(cell.raw)) {
+          cellObj.t = 'n';
+          cellObj.v = value;
+        } else if (typeof value === 'boolean') {
+          cellObj.t = 'b';
+          cellObj.v = value;
+        }
       }
 
-      if (cell.format?.numFmt === 'currency') cellObj.z = '¥#,##0.00';
+      const originalFormat = originalNumberFormat(cell);
+      if (originalFormat) cellObj.z = originalFormat;
+      else if (cell.format?.numFmt === 'currency') cellObj.z = '¥#,##0.00';
       else if (cell.format?.numFmt === 'percent') cellObj.z = '0.0%';
       else if (cell.format?.numFmt === 'number') cellObj.z = '#,##0.00';
       else if (cell.format?.numFmt === 'integer') cellObj.z = '#,##0';
@@ -427,6 +473,7 @@ export async function serializeWorkbookToXlsx(workbook: WorkbookModel): Promise<
       ws['!ref'] = 'A1:A1';
     }
 
+    if (sheet.autoFilter) ws['!autofilter'] = { ref: sheet.autoFilter };
     if (sheet.merges.length > 0) {
       ws['!merges'] = sheet.merges.map((m) => ({
         s: { r: Math.min(m.r1, m.r2), c: Math.min(m.c1, m.c2) },
@@ -461,10 +508,12 @@ async function injectStylesIntoXlsx(
   baseXlsx: Uint8Array,
   workbook: WorkbookModel
 ): Promise<Uint8Array> {
-  const hasAnyStyledCell = workbook.sheets.some((s) =>
-    Object.values(s.cells).some((c) => c.format && Object.keys(c.format).length > 0)
-  );
-  if (!hasAnyStyledCell) return baseXlsx;
+  const needsStyles = workbook.sheets.some((sheet) => {
+    if (sheet.frozenRows) return true;
+    for (const k in sheet.cells) if (sheet.cells[k].format) return true;
+    return false;
+  });
+  if (!needsStyles) return baseXlsx;
 
   const zip = await JSZip.loadAsync(baseXlsx);
 
@@ -490,7 +539,8 @@ async function injectStylesIntoXlsx(
     '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>',
   ];
 
-  const getXfIndex = (fmt: CellFormat): number => {
+  const numFormats = new Map<string, number>([['¥#,##0.00', 164]]);
+  const getXfIndex = (fmt: CellFormat, code?: string): number => {
     const fKey = JSON.stringify({
       b: Boolean(fmt.bold),
       i: Boolean(fmt.italic),
@@ -541,7 +591,8 @@ async function injectStylesIntoXlsx(
       }
     }
 
-    const numFmtId = numFmtIdFor(fmt.numFmt);
+    if (code && !numFormats.has(code)) numFormats.set(code, 164 + numFormats.size);
+    const numFmtId = code ? numFormats.get(code)! : numFmtIdFor(fmt.numFmt);
     const alignAttr = [
       fmt.align ? `horizontal="${fmt.align}"` : '',
       fmt.valign ? `vertical="${fmt.valign === 'middle' ? 'center' : fmt.valign}"` : '',
@@ -563,28 +614,29 @@ async function injectStylesIntoXlsx(
   };
 
   // Patch each worksheet XML
-  const sheetPaths = Object.keys(zip.files)
-    .filter((p) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(p))
-    .sort((a, b) => {
-      const na = Number(a.match(/sheet(\d+)/i)?.[1] || 0);
-      const nb = Number(b.match(/sheet(\d+)/i)?.[1] || 0);
-      return na - nb;
-    });
+  const sheetPaths = worksheetPaths(zip);
 
   for (let sIdx = 0; sIdx < sheetPaths.length && sIdx < workbook.sheets.length; sIdx++) {
     const sheet = workbook.sheets[sIdx];
     const addrToXf = new Map<string, number>();
-    for (const [k, cell] of Object.entries(sheet.cells)) {
-      if (cell.format && Object.keys(cell.format).length > 0) {
-        const [r, c] = k.split(',').map(Number);
-        addrToXf.set(coordToA1(r, c), getXfIndex(cell.format));
+    for (const k in sheet.cells) {
+      const cell = sheet.cells[k];
+      const code = originalNumberFormat(cell);
+      if (code || (cell.format && Object.keys(cell.format).length > 0)) {
+        const { row: r, col: c } = parseCellKey(k);
+        addrToXf.set(coordToA1(r, c), getXfIndex(cell.format || {}, code));
       }
     }
-    if (addrToXf.size === 0) continue;
+    if (addrToXf.size === 0 && !sheet.frozenRows) continue;
 
     const sf = zip.file(sheetPaths[sIdx]);
     if (!sf) continue;
     let xml = await sf.async('string');
+    if (sheet.frozenRows > 0) {
+      const pane = '<pane state="frozen" activePane="bottomLeft" ySplit="' + sheet.frozenRows +
+        '" topLeftCell="A' + (sheet.frozenRows + 1) + '"/>';
+      xml = xml.replace(/<sheetView\b([^>]*)\/>/, '<sheetView$1>' + pane + '</sheetView>');
+    }
     xml = xml.replace(/<c\s+([^>]*?)r="([A-Z]+\d+)"([^>]*?)(\/?>)/g, (full, pre, ref, post, end) => {
       const xfIdx = addrToXf.get(ref);
       if (xfIdx === undefined) return full;
@@ -594,11 +646,13 @@ async function injectStylesIntoXlsx(
     zip.file(sheetPaths[sIdx], xml);
   }
 
+  const formatXml = Array.from(numFormats, ([code, id]) => {
+    const escaped = code.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    return `<numFmt numFmtId="${id}" formatCode="${escaped}"/>`;
+  }).join('');
   const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <numFmts count="1">
-    <numFmt numFmtId="164" formatCode="¥#,##0.00"/>
-  </numFmts>
+  <numFmts count="${numFormats.size}">${formatXml}</numFmts>
   <fonts count="${fontXmls.length}">${fontXmls.join('')}</fonts>
   <fills count="${fillXmls.length}">${fillXmls.join('')}</fills>
   <borders count="${borderXmls.length}">${borderXmls.join('')}</borders>
@@ -643,28 +697,5 @@ export function serializeSheetToDelimited(
   const sheet = workbook.sheets[sheetIndex];
   if (!sheet) return '';
   const evaluator = createWorkbookEvaluator(workbook.sheets);
-
-  let maxR = 0;
-  let maxC = 0;
-  for (const [k, cell] of Object.entries(sheet.cells)) {
-    if (!cell || cell.raw === '') continue;
-    const [r, c] = k.split(',').map(Number);
-    if (r > maxR) maxR = r;
-    if (c > maxC) maxC = c;
-  }
-
-  const lines: string[] = [];
-  for (let r = 0; r <= maxR; r++) {
-    const rowCols: string[] = [];
-    for (let c = 0; c <= maxC; c++) {
-      const val = evaluator.getDisplayText(sheetIndex, r, c);
-      if (val.includes(delimiter) || val.includes('"') || val.includes('\n')) {
-        rowCols.push(`"${val.replace(/"/g, '""')}"`);
-      } else {
-        rowCols.push(val);
-      }
-    }
-    lines.push(rowCols.join(delimiter));
-  }
-  return lines.join('\n') + '\n';
+  return serializeDelimited(sheet, delimiter, (r, c) => evaluator.getDisplayText(sheetIndex, r, c));
 }

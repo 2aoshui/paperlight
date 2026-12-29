@@ -407,6 +407,14 @@
    PDF Viewer
    ========================================================================== */
 
+.pl-pdf-print { display: none; }
+@media print {
+  .pl-pdf-print:not(:empty) { display: block; }
+  .pl-pdf-print:not(:empty) ~ * { display: none !important; }
+  .pl-pdf-print canvas { display: block; max-width: 100%; max-height: 100vh; margin: auto; }
+  .pl-pdf-print canvas:not(:last-child) { break-after: page; }
+}
+
 .pl-pdf-canvas-area {
   flex: 1;
   overflow: auto;

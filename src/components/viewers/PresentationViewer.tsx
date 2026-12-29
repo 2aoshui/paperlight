@@ -13,8 +13,8 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import type { DocumentStats, OutlineItem } from '../../types/document';
 import {
   parsePresentation,
@@ -32,6 +32,9 @@ interface PresentationViewerProps {
   onStatsChange: (stats: DocumentStats) => void;
   onConvertToMarkdown: (title: string, markdown: string) => void;
   scrollToSlide?: number | null;
+  scrollNonce?: number;
+  readingKey?: string;
+  findRequest?: { nonce: number; query?: string } | null;
 }
 
 function renderParagraphs(
@@ -123,7 +126,7 @@ function renderParagraphs(
   });
 }
 
-function SlideCanvas({
+const SlideCanvas = memo(function SlideCanvas({
   slide,
   slideWidthPt,
   slideHeightPt,
@@ -276,7 +279,78 @@ function SlideCanvas({
       {slide.elements.map(renderElement)}
     </div>
   );
-}
+});
+
+const Thumbnails = memo(function Thumbnails({
+  parsed, currentIndex, matches, query, onSelect,
+}: {
+  parsed: ParsedPresentation;
+  currentIndex: number;
+  matches: number[];
+  query: string;
+  onSelect: (index: number) => void;
+}) {
+  const strip = useRef<HTMLElement>(null);
+  const [visible, setVisible] = useState(() => new Set<number>());
+  const hits = useMemo(() => new Set(matches), [matches]);
+  const { slideWidthPt, slideHeightPt, slides } = parsed;
+  const height = 148 * slideHeightPt / (slideWidthPt || 960);
+
+  useEffect(() => {
+    const root = strip.current;
+    if (!root || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => {
+      setVisible((prev) => {
+        const next = new Set(prev);
+        for (const entry of entries) {
+          const index = Number(entry.target.getAttribute('data-slide'));
+          if (entry.isIntersecting) next.add(index);
+          else next.delete(index);
+        }
+        return next;
+      });
+    }, { root, rootMargin: '240px 0px' });
+    for (const item of Array.from(root.children)) observer.observe(item);
+    return () => observer.disconnect();
+  }, [slides]);
+
+  useEffect(() => {
+    strip.current?.children[currentIndex]?.scrollIntoView({ block: 'nearest' });
+  }, [currentIndex]);
+
+  return (
+    <aside ref={strip} className="pl-ppt-thumbs">
+      {slides.map((slide, idx) => {
+        const isActive = idx === currentIndex;
+        const isMatched = hits.has(idx);
+        return (
+          <button
+            key={slide.index}
+            type="button"
+            className={`pl-ppt-thumb-item ${isActive ? 'is-active' : ''} ${isMatched ? 'is-matched' : ''}`}
+            style={{ flexShrink: 0 }}
+            data-slide={idx}
+            aria-label={`第 ${idx + 1} 页 ${slide.title}`}
+            onClick={() => onSelect(idx)}
+          >
+            <span className="pl-ppt-thumb-num">{idx + 1}</span>
+            <div className="pl-ppt-thumb-frame" style={{ width: 150, height: height + 2 }}>
+              {(isActive || visible.has(idx) || typeof IntersectionObserver === 'undefined') && (
+                <SlideCanvas
+                  slide={slide}
+                  slideWidthPt={slideWidthPt}
+                  slideHeightPt={slideHeightPt}
+                  widthPx={148}
+                  highlightQuery={isMatched ? query : ''}
+                />
+              )}
+            </div>
+          </button>
+        );
+      })}
+    </aside>
+  );
+});
 
 export function PresentationViewer({
   name,
@@ -285,10 +359,12 @@ export function PresentationViewer({
   onOutlineChange,
   onStatsChange,
   onConvertToMarkdown,
-  scrollToSlide,
+  scrollToSlide, readingKey, findRequest,
+  scrollNonce,
 }: PresentationViewerProps) {
   const [parsed, setParsed] = useState<ParsedPresentation | null>(null);
   const [error, setError] = useState('');
+  const key = 'pl_slide_position:' + readingKey;
   const [currentIndex, setCurrentIndex] = useState(0);
   const [showThumbs, setShowThumbs] = useState(true);
   const [showNotes, setShowNotes] = useState(true);
@@ -297,6 +373,7 @@ export function PresentationViewer({
   const [stageSize, setStageSize] = useState({ width: 900, height: 540 });
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [printing, setPrinting] = useState(false);
 
   // Fullscreen Slideshow State
   const [presenting, setPresenting] = useState(false);
@@ -325,7 +402,8 @@ export function PresentationViewer({
         cleanupFn = res.cleanup;
         setParsed(res);
         setError('');
-        setCurrentIndex(0);
+        const restored = readingKey ? Number(localStorage.getItem(key)) || 0 : 0;
+        setCurrentIndex(Math.max(0, Math.min(res.slides.length - 1, restored)));
         onOutlineChange(
           res.slides.map((s, idx) => ({
             id: `pl-ppt-slide-${idx + 1}`,
@@ -337,7 +415,7 @@ export function PresentationViewer({
         onStatsChange({
           label: `${extension.toUpperCase()} 演示文稿`,
           pages: res.slides.length,
-          currentPage: 1,
+          currentPage: Math.max(1, Math.min(res.slides.length, restored + 1)),
         });
       })
       .catch((err) => {
@@ -350,11 +428,24 @@ export function PresentationViewer({
       cancelled = true;
       cleanupFn?.();
     };
-  }, [binary, extension, onOutlineChange, onStatsChange]);
+  }, [binary, extension, onOutlineChange, onStatsChange, key, readingKey]);
 
   const slides = useMemo(() => parsed?.slides || [], [parsed]);
   const totalSlides = slides.length;
   const activeSlide = slides[currentIndex] || null;
+
+  // The app menu, keyboard shortcut and viewer all use window.print().
+  // Commit every slide synchronously before the browser snapshots print layout.
+  useEffect(() => {
+    const before = () => flushSync(() => setPrinting(true));
+    const after = () => setPrinting(false);
+    window.addEventListener('beforeprint', before);
+    window.addEventListener('afterprint', after);
+    return () => {
+      window.removeEventListener('beforeprint', before);
+      window.removeEventListener('afterprint', after);
+    };
+  }, []);
 
   const goToSlide = useCallback(
     (idx: number) => {
@@ -377,7 +468,7 @@ export function PresentationViewer({
       const raf = requestAnimationFrame(() => goToSlide(target));
       return () => cancelAnimationFrame(raf);
     }
-  }, [scrollToSlide, totalSlides, goToSlide]);
+  }, [scrollToSlide, scrollNonce, totalSlides, goToSlide]);
 
   // Measure main stage for responsive Fit zoom
   useEffect(() => {
@@ -443,12 +534,10 @@ export function PresentationViewer({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, [presenting]);
 
-  // Search matching slide indices
-  const matchedSlideIndices = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    const hits: number[] = [];
-    slides.forEach((s, idx) => {
+  // Build the search text once when opening search, not on every keystroke.
+  const searchText = useMemo(() => {
+    if (!searchOpen) return [];
+    return slides.map((s) => {
       const textParts: string[] = [s.title, s.notes];
       for (const el of s.elements) {
         if (el.kind === 'shape') {
@@ -461,15 +550,39 @@ export function PresentationViewer({
           }
         }
       }
-      if (textParts.join('\n').toLowerCase().includes(q)) hits.push(idx);
+      return textParts.join('\n').toLowerCase();
+    });
+  }, [slides, searchOpen]);
+
+  const matchedSlideIndices = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const hits: number[] = [];
+    searchText.forEach((text, idx) => {
+      if (text.includes(q)) hits.push(idx);
     });
     return hits;
-  }, [slides, searchQuery]);
+  }, [searchText, searchQuery]);
+
+  useEffect(() => {
+    if (totalSlides && readingKey) localStorage.setItem(key, String(currentIndex));
+  }, [key, currentIndex, totalSlides, readingKey]);
+
+  useEffect(() => {
+    if (!findRequest) return;
+    const raf = requestAnimationFrame(() => {
+      setSearchOpen(true);
+      if (findRequest.query !== undefined) setSearchQuery(findRequest.query);
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [findRequest]);
 
   // WPS Presentation Keyboard Shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
+      if (target?.closest('.pl-split-notes, .pl-sidebar, dialog, .pl-modal-backdrop')) return;
       const isInput =
         target &&
         (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
@@ -827,35 +940,17 @@ export function PresentationViewer({
       {/* Workspace: Thumbnail Strip + Main Slide Stage + Notes */}
       <div className="pl-ppt-layout">
         {showThumbs && (
-          <aside className="pl-ppt-thumbs">
-            {slides.map((slide, idx) => {
-              const isActive = idx === currentIndex;
-              const isMatched = matchedSlideIndices.includes(idx);
-              return (
-                <button
-                  key={slide.index}
-                  type="button"
-                  className={`pl-ppt-thumb-item ${isActive ? 'is-active' : ''} ${isMatched ? 'is-matched' : ''}`}
-                  onClick={() => goToSlide(idx)}
-                >
-                  <span className="pl-ppt-thumb-num">{idx + 1}</span>
-                  <div className="pl-ppt-thumb-frame">
-                    <SlideCanvas
-                      slide={slide}
-                      slideWidthPt={parsed.slideWidthPt}
-                      slideHeightPt={parsed.slideHeightPt}
-                      widthPx={148}
-                      highlightQuery={searchQuery}
-                    />
-                  </div>
-                </button>
-              );
-            })}
-          </aside>
+          <Thumbnails
+            parsed={parsed}
+            currentIndex={currentIndex}
+            matches={matchedSlideIndices}
+            query={searchQuery}
+            onSelect={goToSlide}
+          />
         )}
 
         <div className="pl-ppt-main">
-          <div ref={stageRef} className="pl-ppt-stage">
+          <div ref={stageRef} className="pl-ppt-stage" data-reading-page={currentIndex + 1}>
             {activeSlide && (
               <div className="pl-ppt-stage-card">
                 <SlideCanvas
@@ -883,18 +978,20 @@ export function PresentationViewer({
       </div>
 
       {/* Print-only all slides view */}
-      <div className="pl-ppt-print-all" aria-hidden="true">
-        {slides.map((s) => (
-          <div key={s.index} className="pl-ppt-print-page">
-            <SlideCanvas
-              slide={s}
-              slideWidthPt={parsed.slideWidthPt}
-              slideHeightPt={parsed.slideHeightPt}
-              widthPx={960}
-            />
-          </div>
-        ))}
-      </div>
+      {printing && (
+        <div className="pl-ppt-print-all" aria-hidden="true">
+          {slides.map((s) => (
+            <div key={s.index} className="pl-ppt-print-page">
+              <SlideCanvas
+                slide={s}
+                slideWidthPt={parsed.slideWidthPt}
+                slideHeightPt={parsed.slideHeightPt}
+                widthPx={960}
+              />
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Fullscreen Slideshow Overlay (portaled to document.body to sit above all chrome) */}
       {presenting &&

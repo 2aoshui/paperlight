@@ -1,4 +1,5 @@
 import * as yaml from 'js-yaml';
+import { checkConversion, layoutJson, layoutYaml } from '../../utils/structuredTransforms';
 import {
   ArrowDownAZ,
   ArrowLeftRight,
@@ -20,6 +21,8 @@ import { parseStructuredContent } from '../../utils/structuredDiagnostics';
 import { CodeEditor, type CodeEditorDiagnostic, type CodeEditorHandle } from './CodeEditor';
 
 interface StructuredDataViewerProps {
+  readingKey?: string;
+  findRequest?: { nonce: number; query?: string; replace?: boolean } | null;
   format: 'json' | 'yaml';
   content: string;
   onChange: (next: string) => void;
@@ -35,22 +38,6 @@ interface TreeNodeProps {
   depth: number;
   filter: string;
   onCopy: (text: string) => void;
-}
-
-function sortKeysDeep(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(sortKeysDeep);
-  }
-  if (value !== null && typeof value === 'object') {
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort((a, b) =>
-      a.localeCompare(b)
-    )) {
-      sorted[key] = sortKeysDeep((value as Record<string, unknown>)[key]);
-    }
-    return sorted;
-  }
-  return value;
 }
 
 function matchesFilter(key: string | undefined, value: unknown, filter: string): boolean {
@@ -158,6 +145,7 @@ function JsonTreeNode({ label, value, path, depth, filter, onCopy }: TreeNodePro
 }
 
 export function StructuredDataViewer({
+  readingKey, findRequest,
   format,
   content,
   onChange,
@@ -208,31 +196,14 @@ export function StructuredDataViewer({
     }
   }, [content, format, isEmpty, parsed, onOutlineChange, onStatsChange]);
 
-  const handleFormat = () => {
+  const transform = (mode: 'format' | 'sort' | 'compact') => {
     if (isEmpty || hasError) return;
-    if (format === 'json') {
-      onChange(JSON.stringify(parsed.data, null, 2) + '\n');
-    } else {
-      onChange(yaml.dump(parsed.data, { indent: 2, lineWidth: 100 }));
+    try {
+      onChange(format === 'json' ? layoutJson(content, mode) : layoutYaml(content, mode === 'sort'));
+      onNotify({ format: '已完成格式化美化', sort: '已按键名 A–Z 排序', compact: '已压缩为单行 JSON' }[mode]);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '无法安全转换，已保留原文');
     }
-    onNotify('已完成格式化美化');
-  };
-
-  const handleMinify = () => {
-    if (format !== 'json' || isEmpty || hasError) return;
-    onChange(JSON.stringify(parsed.data));
-    onNotify('已压缩为单行 JSON');
-  };
-
-  const handleSortKeys = () => {
-    if (isEmpty || hasError) return;
-    const sorted = sortKeysDeep(parsed.data);
-    if (format === 'json') {
-      onChange(JSON.stringify(sorted, null, 2) + '\n');
-    } else {
-      onChange(yaml.dump(sorted, { indent: 2, lineWidth: 100 }));
-    }
-    onNotify('已按键名 A–Z 排序');
   };
 
   const handleToggleEscape = () => {
@@ -241,8 +212,7 @@ export function StructuredDataViewer({
     // Case 1: Content is a JSON-encoded string literal like "{\"a\":1}" -> unescape & format
     if (!hasError && typeof parsed.data === 'string') {
       try {
-        const inner = JSON.parse(parsed.data);
-        onChange(JSON.stringify(inner, null, 2) + '\n');
+        onChange(layoutJson(parsed.data));
         onNotify('已去除转义并格式化 JSON');
         return;
       } catch {
@@ -253,8 +223,7 @@ export function StructuredDataViewer({
     if (trimmed.includes('\\"')) {
       try {
         const unescaped = JSON.parse(`"${trimmed.replace(/(^"|"$)/g, '')}"`);
-        const inner = JSON.parse(unescaped);
-        onChange(JSON.stringify(inner, null, 2) + '\n');
+        onChange(layoutJson(unescaped));
         onNotify('已去除转义并格式化 JSON');
         return;
       } catch {
@@ -263,7 +232,7 @@ export function StructuredDataViewer({
     }
     // Case 3: Valid JSON object/array -> escape into a compact JSON string literal
     if (!hasError) {
-      onChange(JSON.stringify(JSON.stringify(parsed.data)));
+      onChange(JSON.stringify(layoutJson(content, 'compact')));
       onNotify('已转义为 JSON 字符串');
     }
   };
@@ -279,6 +248,12 @@ export function StructuredDataViewer({
 
   const handleConvertCopy = () => {
     if (isEmpty || hasError) return;
+    try {
+      checkConversion(content, format);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '无法无损转换');
+      return;
+    }
     const converted =
       format === 'json'
         ? yaml.dump(parsed.data, { indent: 2 })
@@ -288,6 +263,10 @@ export function StructuredDataViewer({
   };
 
   const canTransform = !isEmpty && !hasError;
+
+  useEffect(() => {
+    if (findRequest) setViewMode('code');
+  }, [findRequest]);
 
   return (
     <div className="pl-viewer-container">
@@ -335,7 +314,7 @@ export function StructuredDataViewer({
           <button
             type="button"
             className="pl-pill-btn"
-            onClick={handleFormat}
+            onClick={() => transform('format')}
             disabled={!canTransform}
             title="格式化美化（2 空格缩进）"
           >
@@ -347,7 +326,7 @@ export function StructuredDataViewer({
             <button
               type="button"
               className="pl-pill-btn"
-              onClick={handleMinify}
+              onClick={() => transform('compact')}
               disabled={!canTransform}
               title="去除换行与空格，压缩成一行"
             >
@@ -372,7 +351,7 @@ export function StructuredDataViewer({
           <button
             type="button"
             className="pl-pill-btn"
-            onClick={handleSortKeys}
+            onClick={() => transform('sort')}
             disabled={!canTransform}
             title="按键名 A–Z 排序"
           >
@@ -446,7 +425,7 @@ export function StructuredDataViewer({
             />
           </div>
         ) : (
-          <CodeEditor
+          <CodeEditor readingKey={readingKey} findRequest={findRequest}
             ref={editorRef}
             value={content}
             extension={format}

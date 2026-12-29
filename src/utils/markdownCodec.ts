@@ -1,4 +1,4 @@
-import { marked } from 'marked';
+import { Marked } from 'marked';
 import TurndownService from 'turndown';
 
 function escapeAttr(val: string): string {
@@ -9,91 +9,144 @@ function escapeAttr(val: string): string {
     .replace(/>/g, '&gt;');
 }
 
-/**
- * Convert Markdown string to TipTap-compatible HTML, preserving
- * block math ($$...$$), inline math ($...$), mermaid diagrams,
- * GFM task lists, tables, and highlights (==...==).
- */
-export function markdownToHtml(markdown: string): string {
-  const placeholders: Array<{ key: string; html: string }> = [];
-  let text = markdown.replace(/\r\n/g, '\n');
+type MathRenderer = (latex: string, display: boolean) => string;
+type DiagramRenderer = (code: string) => string;
 
-  // 1. Protect fenced code blocks (converting ```mermaid into mermaid-block node)
-  text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_full, lang: string, code: string) => {
-    const cleanLang = (lang || '').trim().toLowerCase();
-    if (cleanLang === 'mermaid') {
-      const key = `@@PL_MERMAID_${placeholders.length}@@`;
-      placeholders.push({
-        key,
-        html: `<div data-type="mermaid-block" data-code="${escapeAttr(code.trimEnd())}"></div>`,
-      });
-      return `\n\n${key}\n\n`;
-    }
-    const key = `@@PL_CODE_${placeholders.length}@@`;
-    const classAttr = cleanLang ? ` class="language-${escapeAttr(cleanLang)}"` : '';
-    const escapedCode = code
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-    placeholders.push({
-      key,
-      html: `<pre><code${classAttr}>${escapedCode.replace(/\n$/, '')}</code></pre>`,
-    });
-    return `\n\n${key}\n\n`;
-  });
+function isMermaid(lang?: string) {
+  return lang?.trim().toLowerCase() === 'mermaid';
+}
 
-  // 2. Protect block math $$...$$
-  text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_full, latex: string) => {
-    const key = `@@PL_MATHBLK_${placeholders.length}@@`;
-    placeholders.push({
-      key,
-      html: `<div data-type="math-block" data-latex="${escapeAttr(latex.trim())}"></div>`,
-    });
-    return `\n\n${key}\n\n`;
-  });
-
-  // 3. Protect inline code `...` before parsing inline math
-  const inlineCodePlaceholders: Array<{ key: string; raw: string }> = [];
-  text = text.replace(/`([^`\n]+)`/g, (full) => {
-    const key = `@@PL_INCODE_${inlineCodePlaceholders.length}@@`;
-    inlineCodePlaceholders.push({ key, raw: full });
-    return key;
-  });
-
-  // 4. Protect inline math $...$
-  text = text.replace(/(?<!\$)\$(?!\$)([^$\n]+?)(?<!\$)\$(?!\$)/g, (_full, latex: string) => {
-    const key = `@@PL_MATHIN_${placeholders.length}@@`;
-    placeholders.push({
-      key,
-      html: `<span data-type="math-inline" data-latex="${escapeAttr(latex.trim())}"></span>`,
-    });
-    return key;
-  });
-
-  // 5. Highlight syntax ==text==
-  text = text.replace(/==([^=\n]+)==/g, '<mark>$1</mark>');
-
-  // Restore inline code backticks for marked
-  for (const item of inlineCodePlaceholders) {
-    text = text.replace(item.key, () => item.raw);
-  }
-
-  let html = marked.parse(text, {
+// Let marked handle fences and inline code. Parsing extensions avoid repeated
+// whole-document placeholder replacements and leave literal code untouched.
+function createMarkdownParser(math: MathRenderer, diagram: DiagramRenderer) {
+  return new Marked({
     gfm: true,
-    breaks: false,
-    async: false,
-  }) as string;
+    renderer: {
+      code({ lang, text }) {
+        return isMermaid(lang) ? diagram(text) : false;
+      },
+    },
+    extensions: [
+      {
+        name: 'mathBlock',
+        level: 'block',
+        start(src) {
+          // Stop at the end of the current paragraph instead of searching
+          // the rest of the document again for every paragraph.
+          let i = src.indexOf('\n');
+          while (i >= 0 && src[i + 1] !== '\n') {
+            if (src.startsWith('$$', i + 1)) return i + 1;
+            i = src.indexOf('\n', i + 1);
+          }
+        },
+        tokenizer(src) {
+          const match = /^ {0,3}\$\$((?:(?!\$\$)[\s\S])+)\$\$[ \t]*(?:\n|$)/.exec(src);
+          if (match) return { type: 'mathBlock', raw: match[0], text: match[1].trim() };
+        },
+        renderer: (token) => math(token.text, true),
+      },
+      {
+        name: 'mathInline',
+        level: 'inline',
+        start: (src) => src.indexOf('$'),
+        tokenizer(src) {
+          const match = /^\$(?!\$)((?:\\.|[^\\$\n])+)\$(?!\$)/.exec(src);
+          if (!match) return;
+          // In "$10 to $20" the second dollar starts another price. A price
+          // followed by a real formula ("$10 and $x$") must not consume it.
+          if (/^\d/.test(match[1]) &&
+              (/\d/.test(src[match[0].length] ?? '') || /\s$/.test(match[1]))) return;
+          return { type: 'mathInline', raw: match[0], text: match[1].trim() };
+        },
+        renderer: (token) => math(token.text, false),
+      },
+      {
+        name: 'highlight',
+        level: 'inline',
+        start: (src) => src.indexOf('=='),
+        tokenizer(src) {
+          const match = /^==([^=\n]+)==/.exec(src);
+          if (match) {
+            return { type: 'highlight', raw: match[0], tokens: this.lexer.inlineTokens(match[1]) };
+          }
+        },
+        renderer(token) {
+          return '<mark>' + this.parser.parseInline(token.tokens || []) + '</mark>';
+        },
+      },
+    ],
+  });
+}
 
-  // Restore placeholders (stripping wrapping <p> around block placeholders)
-  for (const p of placeholders) {
-    html = html.replace(new RegExp(`<p>\\s*${p.key}\\s*</p>`, 'g'), () => p.html);
-    html = html.replace(new RegExp(p.key, 'g'), () => p.html);
+const editorParser = createMarkdownParser(
+  (latex, display) => display
+    ? '<div data-type="math-block" data-latex="' + escapeAttr(latex) + '"></div>'
+    : `<span data-type="math-inline" data-latex="${escapeAttr(latex)}">${escapeAttr(latex)}</span>`,
+  (code) => '<div data-type="mermaid-block" data-code="' + escapeAttr(code) + '"></div>'
+);
+
+export function markdownToHtml(markdown: string): string {
+  const html = editorParser.parse(markdown, { async: false });
+  return html.includes('type="checkbox"') ? convertMarkedTaskListsToTipTap(html) : html;
+}
+
+// Only change actual image tokens. Re-rendering the entire file here would
+// reformat the user's source and also rewrite examples inside literal code.
+export async function mapMarkdownImages(markdown: string, map: (src: string) => Promise<string>) {
+  if (!markdown.includes('![') && !/<img\b/i.test(markdown)) return markdown;
+  type Span = { start: number; end: number; src: string; render: (next: string) => string };
+  const spans: Span[] = [];
+  const crlf = markdown.includes('\r\n');
+  let cursor = 0;
+  editorParser.walkTokens(editorParser.lexer(markdown), (token) => {
+    if (!['code', 'codespan', 'escape', 'mathBlock', 'mathInline', 'image', 'html'].includes(token.type)) return;
+    const raw = crlf ? token.raw.replaceAll('\n', '\r\n') : token.raw;
+    const offset = markdown.indexOf(raw, cursor);
+    if (offset < 0) {
+      // Blockquotes and list items lose their indentation during tokenization.
+      // Skip those literal lines so a later, identical real image is matched.
+      if (token.type === 'code' || token.type === 'mathBlock') {
+        for (const line of token.raw.split('\n')) {
+          if (!line) continue;
+          const pos = markdown.indexOf(line, cursor);
+          if (pos >= 0) cursor = pos + line.length;
+        }
+      }
+      return;
+    }
+    cursor = offset + raw.length;
+    if (token.type === 'image') {
+      const src = token.href;
+      const direct = raw.indexOf('](');
+      const destination = direct < 0 ? -1 : raw.indexOf(src, direct + 2);
+      if (destination >= 0) {
+        const start = offset + destination;
+        spans.push({ start, end: start + src.length, src, render: (next) => next });
+      } else {
+        // Reference-style links may be shared with ordinary hyperlinks.
+        const title = token.title ? ' "' + token.title.replaceAll('"', '\\"') + '"' : '';
+        spans.push({ start: offset, end: cursor, src,
+          render: (next) => '![' + token.text + '](' + next + title + ')' });
+      }
+    } else if (token.type === 'html' && !/^\s*<(?:pre|code|script|style|textarea|!)/i.test(raw)) {
+      for (const match of raw.matchAll(/<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) {
+        const src = match[1] || match[2] || match[3];
+        const start = offset + match.index + match[0].lastIndexOf(src);
+        spans.push({ start, end: start + src.length, src, render: (next) => next });
+      }
+    }
+  });
+  const replacements = new Map<string, string>();
+  let last = 0;
+  const parts: string[] = [];
+  for (const span of spans) {
+    const next = replacements.get(span.src) ?? await map(span.src);
+    replacements.set(span.src, next);
+    if (next === span.src) continue;
+    parts.push(markdown.slice(last, span.start), span.render(next));
+    last = span.end;
   }
-
-  // Convert standard marked task list HTML into TipTap TaskList/TaskItem HTML
-  html = convertMarkedTaskListsToTipTap(html);
-
-  return html;
+  return parts.join('') + markdown.slice(last);
 }
 
 function convertMarkedTaskListsToTipTap(html: string): string {
@@ -139,9 +192,20 @@ function convertMarkedTaskListsToTipTap(html: string): string {
   return doc.body.innerHTML;
 }
 
-/**
- * Create configured Turndown instance for lossless TipTap HTML -> Markdown conversion.
- */
+function serializeAtom(node: HTMLElement): string | undefined {
+  switch (node.getAttribute('data-type')) {
+    case 'math-block':
+      return `\n\n$$\n${node.getAttribute('data-latex') ?? node.textContent}\n$$\n\n`;
+    case 'math-inline':
+      return `$${node.getAttribute('data-latex') ?? node.textContent}$`;
+    case 'mermaid-block': {
+      const code = node.getAttribute('data-code') ?? node.textContent ?? '';
+      const fence = code.includes('```') ? '~~~' : '```';
+      return `\n\n${fence}mermaid\n${code}\n${fence}\n\n`;
+    }
+  }
+}
+
 function createTurndown(): TurndownService {
   const td = new TurndownService({
     headingStyle: 'atx',
@@ -150,36 +214,34 @@ function createTurndown(): TurndownService {
     codeBlockStyle: 'fenced',
     emDelimiter: '*',
     strongDelimiter: '**',
-  });
-
-  // Math block
-  td.addRule('mathBlock', {
-    filter: (node) =>
-      node.nodeName === 'DIV' && node.getAttribute('data-type') === 'math-block',
-    replacement: (_content, node) => {
-      const latex = (node as HTMLElement).getAttribute('data-latex') || '';
-      return `\n\n$$\n${latex}\n$$\n\n`;
+    // Turndown routes empty elements (including an enclosing paragraph with
+    // just an inline atom) here before considering any custom node rules.
+    blankReplacement: (content, node) => {
+      const atom = serializeAtom(node);
+      if (atom !== undefined) return atom;
+      return (node as HTMLElement & { isBlock: boolean }).isBlock
+        ? `\n\n${content}\n\n`
+        : content;
     },
   });
 
-  // Math inline
-  td.addRule('mathInline', {
-    filter: (node) =>
-      node.nodeName === 'SPAN' && node.getAttribute('data-type') === 'math-inline',
-    replacement: (_content, node) => {
-      const latex = (node as HTMLElement).getAttribute('data-latex') || '';
-      return `$${latex}$`;
+  // Escape only ordinary text. Turndown bypasses escape for code, and atom
+  // rules below write their own delimiters and raw data attributes.
+  const escapeText = td.escape.bind(td);
+  td.escape = (text) => escapeText(text).replace(/\$/g, '\\$');
+
+  td.addRule('atom', {
+    filter: (node) => {
+      const type = node.getAttribute('data-type');
+      return type === 'math-inline' || type === 'math-block' || type === 'mermaid-block';
     },
+    replacement: (_content, node) => serializeAtom(node) || '',
   });
 
-  // Mermaid block
-  td.addRule('mermaidBlock', {
-    filter: (node) =>
-      node.nodeName === 'DIV' && node.getAttribute('data-type') === 'mermaid-block',
-    replacement: (_content, node) => {
-      const code = (node as HTMLElement).getAttribute('data-code') || '';
-      return `\n\n\`\`\`mermaid\n${code}\n\`\`\`\n\n`;
-    },
+  // Markdown has no native underline delimiter. Keep the inline HTML tag.
+  td.addRule('underline', {
+    filter: 'u',
+    replacement: (content) => `<u>${content}</u>`,
   });
 
   // Highlight <mark>
@@ -205,23 +267,17 @@ function createTurndown(): TurndownService {
     },
   });
 
-  // Fenced code blocks preserving language
-  td.addRule('fencedCodeBlock', {
-    filter: (node) =>
-      node.nodeName === 'PRE' &&
-      node.firstChild !== null &&
-      node.firstChild.nodeName === 'CODE',
-    replacement: (_content, node) => {
-      const codeNode = node.firstChild as HTMLElement;
-      const cls = codeNode.getAttribute('class') || '';
-      const langMatch = cls.match(/language-([a-zA-Z0-9_-]+)/);
-      const lang = langMatch ? langMatch[1] : '';
-      const code = (codeNode.textContent || '').replace(/\n$/, '');
-      return `\n\n\`\`\`${lang}\n${code}\n\`\`\`\n\n`;
+  // Capture fully formatted cell Markdown during Turndown's bottom-up walk.
+  // Reading textContent here would drop all links, marks and inline atoms.
+  const cells = new WeakMap<Element, string>();
+  td.addRule('tableCell', {
+    filter: ['td', 'th'],
+    replacement: (content, cell) => {
+      cells.set(cell, content.trim().replace(/ *\n+/g, '<br>').replace(/\|/g, '\\|'));
+      return '';
     },
   });
 
-  // GFM Tables
   td.addRule('gfmTable', {
     filter: 'table',
     replacement: (_content, node) => {
@@ -229,14 +285,7 @@ function createTurndown(): TurndownService {
       const rows = Array.from(table.querySelectorAll('tr'));
       if (rows.length === 0) return '';
 
-      const matrix = rows.map((tr) =>
-        Array.from(tr.children).map((cell) =>
-          (cell.textContent || '')
-            .replace(/\n+/g, ' ')
-            .replace(/\|/g, '\\|')
-            .trim()
-        )
-      );
+      const matrix = rows.map((tr) => Array.from(tr.children, (cell) => cells.get(cell) ?? ''));
 
       const colCount = Math.max(...matrix.map((r) => r.length));
       if (colCount === 0) return '';
@@ -248,7 +297,11 @@ function createTurndown(): TurndownService {
       };
 
       const header = padRow(matrix[0]);
-      const sep = `| ${Array(colCount).fill('---').join(' | ')} |`;
+      const sep = padRow(Array.from({ length: colCount }, (_, i) => {
+        const cell = rows[0].children[i] as HTMLElement | undefined;
+        const align = cell?.style.textAlign || cell?.getAttribute('align');
+        return align === 'center' ? ':---:' : align === 'right' ? '---:' : align === 'left' ? ':---' : '---';
+      }));
       const body = matrix.slice(1).map(padRow);
       return `\n\n${[header, sep, ...body].join('\n')}\n\n`;
     },
@@ -259,8 +312,55 @@ function createTurndown(): TurndownService {
 
 const turndownInstance = createTurndown();
 
-export function htmlToMarkdown(html: string): string {
+export function htmlToMarkdown(html: string | DocumentFragment): string {
   return turndownInstance.turndown(html).trim() + '\n';
+}
+
+let diagramId = 0;
+
+async function exportDiagram(code: string): Promise<string> {
+  try {
+    const { default: mermaid } = await import('mermaid');
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      suppressErrorRendering: true,
+      theme: 'neutral',
+    });
+    const { svg } = await mermaid.render(`pl-export-${++diagramId}`, code);
+    return `<figure><img alt="Mermaid 图表" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}"></figure>`;
+  } catch {
+    // A malformed or unsupported diagram must still be readable offline.
+    return `<pre><code class="language-mermaid">${escapeAttr(code)}</code></pre>`;
+  }
+}
+
+/** Export static content without the editor's node views, scripts or external fonts. */
+export async function buildMarkdownExportHtml(title: string, md: string, documentPath?: string): Promise<string> {
+  if (documentPath && (md.includes('![') || /<img\b/i.test(md))) {
+    const { inlineLocalImages } = await import('./markdownImages.ts');
+    md = await inlineLocalImages(md, documentPath);
+  }
+  const katex = md.includes('$') ? (await import('katex')).default : null;
+  const diagrams = new Map<string, string>();
+  const parser = createMarkdownParser(
+    (latex, displayMode) => {
+      try {
+        // Native MathML needs neither the KaTeX stylesheet nor its font files.
+        return katex!.renderToString(latex, { displayMode, output: 'mathml', strict: false });
+      } catch {
+        return `<code>${escapeAttr(latex)}</code>`;
+      }
+    },
+    (code) => diagrams.get(code)!
+  );
+  const tokens = parser.lexer(md);
+  parser.walkTokens(tokens, (token) => {
+    if (token.type === 'code' && isMermaid(token.lang)) diagrams.set(token.text, '');
+  });
+  // Mermaid renders into a temporary DOM container. Process diagrams in sequence.
+  for (const code of diagrams.keys()) diagrams.set(code, await exportDiagram(code));
+  return buildExportHtml(title, parser.parser(tokens));
 }
 
 /**
@@ -291,6 +391,8 @@ export function buildExportHtml(title: string, bodyHtml: string): string {
     blockquote { border-left: 3px solid #b85d3b; margin: 1.2em 0; padding-left: 1.1em; color: #59554d; }
     table { border-collapse: collapse; width: 100%; margin: 1.2em 0; }
     th, td { border: 1px solid #dcd7ca; padding: 8px 12px; text-align: left; }
+    [align="center"] { text-align: center; }
+    [align="right"] { text-align: right; }
     th { background: #f2f0e8; }
     img { max-width: 100%; border-radius: 6px; }
   </style>

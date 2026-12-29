@@ -8,6 +8,8 @@ export interface TransferDocPayload {
   format: DocumentFormat;
   textContent?: string;
   binaryBase64?: string;
+  editorState?: Pick<PaperlightDocument, 'sheets' | 'revision' | 'diskVersion' | 'textEncoding' |
+    'utf8Bom' | 'ownWorkbook' | 'sampleId'>;
   isDirty: boolean;
   isSample?: boolean;
   lastModified: number;
@@ -72,6 +74,10 @@ export function decodeBase64ToUint8Array(base64: string): Uint8Array {
  */
 export function serializeDocumentForTransfer(doc: PaperlightDocument): TransferDocPayload {
   const payload: TransferDocPayload = {
+    editorState: {
+      sheets: doc.isDirty ? doc.sheets : undefined, revision: doc.revision, diskVersion: doc.diskVersion,
+      textEncoding: doc.textEncoding, utf8Bom: doc.utf8Bom, ownWorkbook: doc.ownWorkbook, sampleId: doc.sampleId,
+    },
     id: doc.id,
     name: doc.name,
     path: doc.path,
@@ -110,20 +116,23 @@ export async function hydrateTransferredDocument(
   deps: HydrateTransferDeps
 ): Promise<PaperlightDocument> {
   if (payload.isSample && !payload.isDirty) {
-    const sampleDoc = await deps.loadSampleById(payload.id);
+    const sampleDoc = await deps.loadSampleById(payload.editorState?.sampleId ?? payload.id);
     if (sampleDoc) {
-      return sampleDoc;
+      return { ...sampleDoc, id: payload.id };
     }
   }
 
-  if (payload.binaryBase64 !== undefined) {
+  // serde encodes absent Option fields as null. Never decode a missing
+  // binary as base64 ("null") and overwrite a text file with those bytes.
+  if (payload.binaryBase64 != null) {
     return {
+      ...payload.editorState,
       id: payload.id,
       name: payload.name,
-      path: payload.path,
+      path: payload.path ?? undefined,
       extension: payload.extension,
       format: payload.format,
-      textContent: payload.textContent,
+      textContent: payload.textContent ?? undefined,
       binaryContent: decodeBase64ToUint8Array(payload.binaryBase64),
       isDirty: payload.isDirty,
       isSample: payload.isSample,
@@ -131,14 +140,15 @@ export async function hydrateTransferredDocument(
     };
   }
 
-  if (payload.textContent !== undefined) {
+  if (payload.textContent != null || payload.editorState?.sheets) {
     return {
+      ...payload.editorState,
       id: payload.id,
       name: payload.name,
-      path: payload.path,
+      path: payload.path ?? undefined,
       extension: payload.extension,
       format: payload.format,
-      textContent: payload.textContent,
+      textContent: payload.textContent ?? undefined,
       isDirty: payload.isDirty,
       isSample: payload.isSample,
       lastModified: payload.lastModified,
@@ -149,6 +159,7 @@ export async function hydrateTransferredDocument(
     const diskDoc = await deps.readFileByPath(payload.path);
     return {
       ...diskDoc,
+      ownWorkbook: payload.editorState?.ownWorkbook,
       id: payload.id,
       name: payload.name,
       extension: payload.extension,

@@ -13,6 +13,7 @@ interface UpdateModalProps {
   open: boolean;
   initialResult?: AppUpdateCheckResult | null;
   onClose: () => void;
+  beforeInstall: () => Promise<boolean>;
   onResultUpdate: (result: AppUpdateCheckResult) => void;
 }
 
@@ -24,6 +25,7 @@ export function UpdateModal({
   open,
   initialResult,
   onClose,
+  beforeInstall,
   onResultUpdate,
 }: UpdateModalProps) {
   const [phase, setPhase] = useState<'idle' | 'checking' | 'downloading' | 'installing' | 'error'>(
@@ -61,16 +63,19 @@ export function UpdateModal({
   if (!open) return null;
 
   const handleInstall = async () => {
-    if (!result?.downloadAndInstall) return;
+    if (!result?.download || !result.install) return;
     setPhase('downloading');
     setErrorMsg('');
     try {
-      await result.downloadAndInstall((p) => {
-        setProgress(p);
-        if (p.percent >= 100) {
-          setPhase('installing');
-        }
-      });
+      await result.download(setProgress);
+      // Check the live workspace after download. On Windows install() can exit
+      // immediately, before any close-requested handler gets to run.
+      if (!(await beforeInstall())) {
+        setPhase('idle');
+        return;
+      }
+      setPhase('installing');
+      await result.install();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '下载或安装更新失败');
       setPhase('error');
@@ -80,7 +85,7 @@ export function UpdateModal({
   const currentVersion = result?.currentVersion || APP_VERSION;
 
   return (
-    <div className="pl-modal-backdrop" onClick={phase === 'downloading' ? undefined : onClose}>
+    <div className="pl-modal-backdrop" onClick={phase === 'downloading' || phase === 'installing' ? undefined : onClose}>
       <div className="pl-update-modal" onClick={(e) => e.stopPropagation()}>
         <div className="pl-update-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

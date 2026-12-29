@@ -11,6 +11,8 @@ import {
   Download,
   Eraser,
   FileSpreadsheet,
+  Funnel,
+  TableProperties,
   FunctionSquare,
   Grid2x2,
   Italic,
@@ -30,7 +32,7 @@ import {
   WrapText,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { triggerBlobDownload } from '../../services/fileService';
 import type { DocumentStats, OutlineItem } from '../../types/document';
@@ -53,6 +55,7 @@ import {
   DEFAULT_ROW_HEIGHT,
   formatRangeA1,
   isCellInRange,
+  isFormulaCell,
   MIN_GRID_COLS,
   MIN_GRID_ROWS,
   normalizeRange,
@@ -63,23 +66,33 @@ import {
   type CellRange,
   type SheetModel,
 } from './spreadsheet/types';
+import { draftWorkbook, editStructure, withCellEdit } from './spreadsheet/workbookEdits';
+import { mergedTarget, sortSheetRows } from './spreadsheet/structure';
+import { DEFAULT_VIEW, dataEdge, matchingCells, projectRows, setColumnFilter, usedSize, visibleRow, type ReportView } from './spreadsheet/report';
+import { ReportDialog, type ReportAction } from './spreadsheet/ReportDialog';
+import './spreadsheet/report.css';
+import { useSheetViewport } from './spreadsheet/useSheetViewport';
+import { encodeXlsx } from './spreadsheet/workbookWriter';
 import {
   parseWorkbookFromInput,
   serializeSheetToDelimited,
-  serializeWorkbookToXlsx,
 } from './spreadsheet/xlsxCodec';
 
 interface SpreadsheetViewerProps {
   name: string;
   extension: string;
   textContent?: string;
+  textEncoding?: string;
+  findRequest?: { nonce: number; query?: string; replace?: boolean } | null;
   binaryContent?: Uint8Array;
-  onContentSync: (payload: { text?: string; binary?: Uint8Array; markDirty?: boolean }) => void;
+  initialSheets?: SheetModel[];
+  onWorkbookChange: (sheets: SheetModel[]) => void;
   onOutlineChange: (outline: OutlineItem[]) => void;
   onStatsChange: (stats: DocumentStats) => void;
   onConvertToMarkdown: (title: string, markdown: string) => void;
   onNotify?: (msg: string) => void;
   selectedSheetIndex?: number | null;
+  scrollNonce?: number;
 }
 
 interface InternalClipboard {
@@ -87,12 +100,18 @@ interface InternalClipboard {
   sheetIndex: number;
   range: CellRange;
   cells: Array<Array<CellData | undefined>>;
+  sourceRows: number[];
 }
 
 interface HistorySnapshot {
   sheets: SheetModel[];
   activeSheetIdx: number;
 }
+
+type SheetMenuTarget = { x: number; y: number } & (
+  | { kind: 'cell'; row: number; col: number }
+  | { kind: 'sheet'; index: number }
+);
 
 const TEXT_COLORS = [
   '#24221e', '#59554d', '#c0392b', '#b85d3b', '#c28b2c', '#2f7d57',
@@ -131,22 +150,27 @@ export function SpreadsheetViewer({
   name,
   extension,
   textContent,
+  textEncoding = 'utf-8',
+  findRequest,
   binaryContent,
-  onContentSync,
+  initialSheets,
+  onWorkbookChange,
   onOutlineChange,
   onStatsChange,
   onConvertToMarkdown,
   onNotify,
   selectedSheetIndex,
+  scrollNonce,
 }: SpreadsheetViewerProps) {
-  const [sheets, setSheets] = useState<SheetModel[]>([]);
+  const singleSheet = /^(csv|tsv)$/i.test(extension);
+  const [sheets, setSheets] = useState<SheetModel[]>(initialSheets ?? []);
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialSheets);
   const [error, setError] = useState('');
 
   // Selection & Editing
-  const [activeCell, setActiveCell] = useState<CellCoord>({ row: 0, col: 0 });
-  const [selection, setSelection] = useState<CellRange>({ r1: 0, c1: 0, r2: 0, c2: 0 });
+  const [cursor, setActiveCell] = useState<CellCoord>({ row: 0, col: 0 });
+  const [requestedRange, setSelection] = useState<CellRange>({ r1: 0, c1: 0, r2: 0, c2: 0 });
   const [editingCell, setEditingCell] = useState<CellCoord | null>(null);
   const [draftValue, setDraftValue] = useState('');
   const [nameBoxText, setNameBoxText] = useState('A1');
@@ -174,40 +198,27 @@ export function SpreadsheetViewer({
   const [replaceText, setReplaceText] = useState('');
   const [renamingSheetIdx, setRenamingSheetIdx] = useState<number | null>(null);
   const [renameSheetDraft, setRenameSheetDraft] = useState('');
-  const [contextMenu, setContextMenu] = useState<{
-    open: boolean;
-    x: number;
-    y: number;
-    items: ContextMenuItem[];
-  }>({ open: false, x: 0, y: 0, items: [] });
+  const [contextMenu, setContextMenu] = useState<SheetMenuTarget | null>(null);
+  const [report, setReport] = useState<ReportAction | null>(null);
+  const [views, setViews] = useState<Record<string, ReportView>>({});
 
   const containerRef = useRef<HTMLDivElement>(null);
   const cellInputRef = useRef<HTMLTextAreaElement>(null);
   const formulaInputRef = useRef<HTMLInputElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const nameBoxInputRef = useRef<HTMLInputElement>(null);
-  const syncTimerRef = useRef<number | null>(null);
-  const initialLoadedRef = useRef(false);
+  const publishedRef = useRef(sheets);
 
-  // Initial workbook load (only once per mounted viewer key={activeDoc.id})
+  // Disk reloads remount the viewer. A tab with unsaved edits already has a model.
   useEffect(() => {
+    if (initialSheets) return;
     let cancelled = false;
     parseWorkbookFromInput(extension, binaryContent, textContent)
       .then((wb) => {
         if (cancelled) return;
+        publishedRef.current = wb.sheets;
         setSheets(wb.sheets);
-        setActiveSheetIdx(0);
         setLoading(false);
-        setError('');
-        initialLoadedRef.current = true;
-        onOutlineChange(
-          wb.sheets.map((s, idx) => ({
-            id: `sheet-${idx}`,
-            level: 1,
-            text: s.name,
-            targetIndex: idx,
-          }))
-        );
       })
       .catch((err) => {
         if (cancelled) return;
@@ -217,19 +228,38 @@ export function SpreadsheetViewer({
     return () => {
       cancelled = true;
     };
-    // Intentionally load on mount per document key; live edits sync upward without reloading
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [initialSheets, extension, binaryContent, textContent]);
 
   const currentSheet = sheets[activeSheetIdx] || null;
-  const normSel = useMemo(() => normalizeRange(selection), [selection]);
-
-  // Formula evaluator memoized over all sheets
   const evaluator = useMemo(() => createWorkbookEvaluator(sheets), [sheets]);
+  const display = useCallback((r: number, c: number) =>
+    evaluator.getDisplayText(activeSheetIdx, r, c), [activeSheetIdx, evaluator]);
+  const size = useMemo(() => usedSize(currentSheet), [currentSheet]);
+  const view = views[currentSheet?.id] ?? DEFAULT_VIEW;
+  const projection = useMemo(() => projectRows(view, size.rows, display), [view, size.rows, display]);
+  const hidden = projection?.hidden;
+
+  // Address box, search and history can also land on a covered cell. Its
+  // visible anchor owns focus, editing and single-cell menu operations.
+  const resolveCell = useCallback((coord: CellCoord) => {
+    if (!currentSheet) return coord;
+    if (hidden?.[coord.row]) {
+      const row = visibleRow(hidden, coord.row, 1, currentSheet.rowCount);
+      coord = { row: row >= 0 ? row : visibleRow(hidden, coord.row, -1, currentSheet.rowCount), col: coord.col };
+    }
+    return currentSheet.merges.length ? mergedTarget(currentSheet, coord) : coord;
+  }, [currentSheet, hidden]);
+  const activeCell = useMemo(() => resolveCell(cursor), [resolveCell, cursor]);
+  const selection = useMemo(() => {
+    const { r1, r2, c1, c2 } = requestedRange;
+    if (activeCell === cursor || r1 !== r2 || c1 !== c2) return requestedRange;
+    return { r1: activeCell.row, r2: activeCell.row, c1: activeCell.col, c2: activeCell.col };
+  }, [requestedRange, activeCell, cursor]);
+  const normSel = useMemo(() => normalizeRange(selection), [selection]);
 
   // Sync outline when sheet list changes
   useEffect(() => {
-    if (!initialLoadedRef.current || sheets.length === 0) return;
+    if (sheets.length === 0) return;
     onOutlineChange(
       sheets.map((s, idx) => ({
         id: `sheet-${idx}`,
@@ -240,202 +270,183 @@ export function SpreadsheetViewer({
     );
   }, [sheets, onOutlineChange]);
 
-  // Sync outline selection click from sidebar
-  useEffect(() => {
-    if (
-      selectedSheetIndex !== null &&
-      selectedSheetIndex !== undefined &&
-      selectedSheetIndex >= 0 &&
-      selectedSheetIndex < sheets.length &&
-      selectedSheetIndex !== activeSheetIdx
-    ) {
-      const raf = requestAnimationFrame(() => {
-        setActiveSheetIdx(selectedSheetIndex);
-        setEditingCell(null);
-        setActiveCell({ row: 0, col: 0 });
-        setSelection({ r1: 0, c1: 0, r2: 0, c2: 0 });
-      });
-      return () => cancelAnimationFrame(raf);
-    }
-  }, [selectedSheetIndex, sheets.length, activeSheetIdx]);
-
   // Update bottom stats
   useEffect(() => {
     if (!currentSheet) return;
-    let usedRows = 0;
-    let usedCols = 0;
-    for (const [k, cell] of Object.entries(currentSheet.cells)) {
-      if (!cell || cell.raw === '') continue;
-      const [r, c] = k.split(',').map(Number);
-      if (r + 1 > usedRows) usedRows = r + 1;
-      if (c + 1 > usedCols) usedCols = c + 1;
-    }
     onStatsChange({
       label: `${extension.toUpperCase()} 表格 · ${currentSheet.name}`,
-      rows: usedRows,
-      cols: usedCols,
+      rows: size.rows,
+      cols: size.cols,
     });
-  }, [currentSheet, extension, onStatsChange]);
+  }, [currentSheet, extension, onStatsChange, size]);
 
   // Keep Name Box synced with selection when not focused
   const displayNameBox = nameBoxFocused ? nameBoxText : formatRangeA1(selection);
 
-  // Schedule upward serialization so Ctrl+S always saves exact latest edits & styles
-  const scheduleSyncToDocument = useCallback(
-    (nextSheets: SheetModel[], sheetIdx: number) => {
-      onContentSync({ markDirty: true });
-      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
-      syncTimerRef.current = window.setTimeout(async () => {
-        const ext = extension.toLowerCase();
-        try {
-          if (ext === 'csv' || ext === 'tsv') {
-            const text = serializeSheetToDelimited(
-              { sheets: nextSheets },
-              sheetIdx,
-              ext === 'tsv' ? '\t' : ','
-            );
-            onContentSync({ text, markDirty: true });
-          } else {
-            const bytes = await serializeWorkbookToXlsx({ sheets: nextSheets });
-            onContentSync({ binary: bytes, markDirty: true });
-          }
-        } catch {
-          // Ignore background serialization errors
-        }
-      }, 320);
-    },
-    [extension, onContentSync]
+  // Publish the live value before the next user event, including while the cell
+  // or formula bar still has focus. Escape publishes the pre-edit model again.
+  const liveSheets = useMemo(
+    () => editingCell ? withCellEdit(sheets, activeSheetIdx, editingCell, draftValue) : sheets,
+    [sheets, activeSheetIdx, editingCell, draftValue]
   );
+  useLayoutEffect(() => {
+    if (publishedRef.current === liveSheets || !liveSheets.length) return;
+    publishedRef.current = liveSheets;
+    onWorkbookChange(liveSheets);
+  }, [liveSheets, onWorkbookChange]);
 
-  useEffect(() => {
-    return () => {
-      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
-    };
-  }, []);
+  const commitSnapshot = useCallback((next: SheetModel[], nextIdx = activeSheetIdx) => {
+    setEditingCell(null);
+    if (next === sheets || (singleSheet && next.length !== 1)) return;
+    // A previous cut no longer identifies the same visible source rows after
+    // editing a filter key, sorting, or changing the sheet structure.
+    setClipboard((old) => old?.mode === 'cut' ? null : old);
+    undoStackRef.current.push({ sheets, activeSheetIdx });
+    if (undoStackRef.current.length > 60) undoStackRef.current.shift();
+    redoStackRef.current = [];
+    setUndoCount(undoStackRef.current.length);
+    setRedoCount(0);
+    setSheets(next);
+    setActiveSheetIdx(nextIdx);
+  }, [sheets, activeSheetIdx, singleSheet]);
 
-  // History helper
   const commitSheetsMutation = useCallback(
-    (mutator: (draftSheets: SheetModel[]) => SheetModel[], nextIdx?: number) => {
-      setSheets((prev) => {
-        undoStackRef.current.push({
-          sheets: prev.map(cloneSheet),
-          activeSheetIdx,
-        });
-        if (undoStackRef.current.length > 60) undoStackRef.current.shift();
-        redoStackRef.current = [];
-        setUndoCount(undoStackRef.current.length);
-        setRedoCount(0);
-
-        const next = mutator(prev.map(cloneSheet));
-        const resolvedIdx = nextIdx !== undefined ? nextIdx : activeSheetIdx;
-        scheduleSyncToDocument(next, resolvedIdx);
-        return next;
-      });
-      if (nextIdx !== undefined) setActiveSheetIdx(nextIdx);
+    (mutator: (draftSheets: SheetModel[]) => SheetModel[], nextIdx?: number, crossSheet = false) => {
+      commitSnapshot(mutator(draftWorkbook(liveSheets, activeSheetIdx, crossSheet)), nextIdx);
     },
-    [activeSheetIdx, scheduleSyncToDocument]
+    [activeSheetIdx, liveSheets, commitSnapshot]
   );
 
-  const handleUndo = useCallback(() => {
-    const snap = undoStackRef.current.pop();
+  const navigateHistory = useCallback((direction: 'undo' | 'redo') => {
+    const undo = undoStackRef.current;
+    const redo = redoStackRef.current;
+    const snap = (direction === 'undo' ? undo : redo).pop();
     if (!snap) return;
-    redoStackRef.current.push({
-      sheets: sheets.map(cloneSheet),
-      activeSheetIdx,
-    });
+    (direction === 'undo' ? redo : undo).push({ sheets, activeSheetIdx });
     setSheets(snap.sheets);
     setActiveSheetIdx(snap.activeSheetIdx);
     setEditingCell(null);
-    setUndoCount(undoStackRef.current.length);
-    setRedoCount(redoStackRef.current.length);
-    scheduleSyncToDocument(snap.sheets, snap.activeSheetIdx);
-  }, [sheets, activeSheetIdx, scheduleSyncToDocument]);
-
-  const handleRedo = useCallback(() => {
-    const snap = redoStackRef.current.pop();
-    if (!snap) return;
-    undoStackRef.current.push({
-      sheets: sheets.map(cloneSheet),
-      activeSheetIdx,
-    });
-    setSheets(snap.sheets);
-    setActiveSheetIdx(snap.activeSheetIdx);
-    setEditingCell(null);
-    setUndoCount(undoStackRef.current.length);
-    setRedoCount(redoStackRef.current.length);
-    scheduleSyncToDocument(snap.sheets, snap.activeSheetIdx);
-  }, [sheets, activeSheetIdx, scheduleSyncToDocument]);
+    setClipboard(null);
+    const restored = snap.sheets[snap.activeSheetIdx];
+    if (restored.merges.some((m) => m.r1 !== m.r2)) {
+      setViews((prev) => ({ ...prev, [restored.id]: DEFAULT_VIEW }));
+    }
+    setUndoCount(undo.length);
+    setRedoCount(redo.length);
+  }, [sheets, activeSheetIdx]);
+  const handleUndo = useCallback(() => navigateHistory('undo'), [navigateHistory]);
+  const handleRedo = useCallback(() => navigateHistory('redo'), [navigateHistory]);
 
   // Active cell raw data & format
   const activeCellData = currentSheet?.cells[cellKey(activeCell.row, activeCell.col)];
   const activeFormat = useMemo(() => activeCellData?.format || {}, [activeCellData]);
 
-  // Merged cell lookup map for active sheet
-  const mergeLookup = useMemo(() => {
-    const anchorMap = new Map<string, { rowSpan: number; colSpan: number; range: CellRange }>();
-    const coveredSet = new Set<string>();
-    if (!currentSheet) return { anchorMap, coveredSet };
-    for (const m of currentSheet.merges) {
-      const n = normalizeRange(m);
-      anchorMap.set(cellKey(n.r1, n.c1), {
-        rowSpan: n.r2 - n.r1 + 1,
-        colSpan: n.c2 - n.c1 + 1,
-        range: n,
-      });
-      for (let r = n.r1; r <= n.r2; r++) {
-        for (let c = n.c1; c <= n.c2; c++) {
-          if (r !== n.r1 || c !== n.c1) coveredSet.add(cellKey(r, c));
-        }
-      }
+  const { scrollRef, refresh, rows: renderRows, merges: mergeLookup, offsets, reveal: revealCell, printing } =
+    useSheetViewport(currentSheet, editingCell?.row, hidden);
+  const reveal = useCallback((coord: CellCoord) => revealCell(resolveCell(coord)), [revealCell, resolveCell]);
+
+  const changeView = (next: ReportView) => {
+    setViews((prev) => ({ ...prev, [currentSheet.id]: next }));
+    setReport(null);
+    setClipboard(null);
+    setActiveCell({ row: 0, col: activeCell.col });
+    setSelection({ r1: 0, c1: activeCell.col, r2: 0, c2: activeCell.col });
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+      refresh();
     }
-    return { anchorMap, coveredSet };
-  }, [currentSheet]);
+    containerRef.current?.focus({ preventScroll: true });
+  };
+  const openFilter = (col: number) => {
+    if (currentSheet.merges.some((range) => range.r1 !== range.r2)) {
+      onNotify?.('请先取消跨行合并，再进行筛选');
+      return;
+    }
+    setReport({ mode: 'filter', col });
+  };
 
   // Live selection summary stats (like WPS bottom bar: 计数 / 求和 / 平均 / 最大 / 最小)
   const selectionStats = useMemo(() => {
     if (!currentSheet) return null;
     const totalSelected = (normSel.r2 - normSel.r1 + 1) * (normSel.c2 - normSel.c1 + 1);
     if (totalSelected <= 1) return null;
-    let nonEmpty = 0;
-    const nums: number[] = [];
-    for (let r = normSel.r1; r <= normSel.r2; r++) {
-      for (let c = normSel.c1; c <= normSel.c2; c++) {
-        const val = evaluator.getValue(activeSheetIdx, r, c);
-        if (val !== null && val !== '') {
-          nonEmpty++;
-          if (typeof val === 'number' && Number.isFinite(val)) nums.push(val);
-        }
+    let count = 0;
+    let numCount = 0;
+    let sum = 0;
+    let min = Infinity;
+    let max = -Infinity;
+    const include = (r: number, c: number) => {
+      if (hidden?.[r]) return;
+      const val = evaluator.getValue(activeSheetIdx, r, c);
+      if (val === null || val === '') return;
+      count++;
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        numCount++;
+        sum += val;
+        min = Math.min(min, val);
+        max = Math.max(max, val);
+      }
+    };
+    if (totalSelected > 4096) {
+      for (const key in currentSheet.cells) {
+        const comma = key.indexOf(',');
+        const r = Number(key.slice(0, comma));
+        const c = Number(key.slice(comma + 1));
+        if (r >= normSel.r1 && r <= normSel.r2 && c >= normSel.c1 && c <= normSel.c2) include(r, c);
+      }
+    } else {
+      for (let r = normSel.r1; r <= normSel.r2; r++) {
+        for (let c = normSel.c1; c <= normSel.c2; c++) include(r, c);
       }
     }
-    if (nonEmpty === 0) return null;
-    const sum = nums.reduce((a, b) => a + b, 0);
-    return {
-      count: nonEmpty,
-      numCount: nums.length,
-      sum,
-      avg: nums.length > 0 ? sum / nums.length : 0,
-      min: nums.length > 0 ? Math.min(...nums) : 0,
-      max: nums.length > 0 ? Math.max(...nums) : 0,
-    };
-  }, [currentSheet, normSel, evaluator, activeSheetIdx]);
+    return count ? { count, numCount, sum, avg: numCount ? sum / numCount : 0, min, max } : null;
+  }, [currentSheet, normSel, evaluator, activeSheetIdx, hidden]);
 
   // Find matches
-  const findMatches = useMemo(() => {
-    const q = findQuery.trim().toLowerCase();
-    if (!q || !currentSheet) return [];
-    const hits: CellCoord[] = [];
-    for (let r = 0; r < currentSheet.rowCount; r++) {
-      for (let c = 0; c < currentSheet.colCount; c++) {
-        const cell = currentSheet.cells[cellKey(r, c)];
-        if (!cell) continue;
-        const disp = evaluator.getDisplayText(activeSheetIdx, r, c).toLowerCase();
-        if (disp.includes(q) || cell.raw.toLowerCase().includes(q)) {
-          hits.push({ row: r, col: c });
-        }
+  const findMatches = useMemo(() => currentSheet && findOpen
+    ? matchingCells(currentSheet, findQuery, display, hidden) : [],
+    [currentSheet, findQuery, display, hidden, findOpen]);
+
+  const lastFindRequest = useRef<number | null>(null);
+  useEffect(() => {
+    if (!currentSheet || !findRequest || lastFindRequest.current === findRequest.nonce) return;
+    const frame = requestAnimationFrame(() => {
+      // Finish the draft on its original sheet before searching other sheets.
+      if (editingCell) {
+        commitSnapshot(liveSheets);
+        return;
       }
-    }
-    return hits;
-  }, [findQuery, currentSheet, evaluator, activeSheetIdx]);
+      lastFindRequest.current = findRequest.nonce;
+      const { query, replace } = findRequest;
+      flushSync(() => {
+        setFindOpen(true);
+        setFindReplaceOpen(!!replace);
+        if (query === undefined) return;
+        setFindQuery(query);
+        if (!query.trim()) return;
+        for (let idx = 0; idx < sheets.length; idx++) {
+          const sheet = sheets[idx];
+          const getText = (r: number, c: number) => evaluator.getDisplayText(idx, r, c);
+          const match = matchingCells(sheet, query, getText)[0];
+          if (!match) continue;
+          const target = mergedTarget(sheet, match);
+          const config = views[sheet.id];
+          if (config && projectRows(config, usedSize(sheet).rows, getText)?.hidden[target.row]) {
+            setViews((prev) => ({ ...prev, [sheet.id]: { ...config, filters: {} } }));
+            onNotify?.('已清除筛选以显示匹配项');
+          }
+          setActiveSheetIdx(idx);
+          setActiveCell(target);
+          setSelection({ r1: target.row, c1: target.col, r2: target.row, c2: target.col });
+          revealCell(target);
+          break;
+        }
+      });
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [currentSheet, findRequest, sheets, evaluator, views, revealCell, onNotify, editingCell, commitSnapshot, liveSheets]);
 
   const findMatchSet = useMemo(
     () => new Set(findMatches.map((m) => cellKey(m.row, m.col))),
@@ -446,59 +457,62 @@ export function SpreadsheetViewer({
   // Editing Operations
   // ============================================================================
 
+  // Set the initial caret before input can arrive. A later animation frame
+  // could collapse a selection the user has already made to replace a value.
+  const focusEditor = useRef<CellCoord | null>(null);
+  useLayoutEffect(() => {
+    const input = cellInputRef.current;
+    if (!input || !editingCell || focusEditor.current !== editingCell) return;
+    focusEditor.current = null;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, [editingCell]);
+
   const startEditing = useCallback(
     (coord: CellCoord, initialText?: string) => {
       if (!currentSheet) return;
       const existing = currentSheet.cells[cellKey(coord.row, coord.col)]?.raw ?? '';
+      reveal(coord);
       setActiveCell(coord);
       setSelection({ r1: coord.row, c1: coord.col, r2: coord.row, c2: coord.col });
+      focusEditor.current = coord;
       setEditingCell(coord);
       setDraftValue(initialText !== undefined ? initialText : existing);
-      requestAnimationFrame(() => {
-        const el = cellInputRef.current;
-        if (el) {
-          el.focus();
-          const len = el.value.length;
-          el.setSelectionRange(len, len);
-        }
-      });
     },
-    [currentSheet]
+    [currentSheet, reveal]
   );
 
   const commitEdit = useCallback(
     (targetCoord?: CellCoord, overrideVal?: string) => {
-      const coord = targetCoord || editingCell;
-      if (!coord || !currentSheet) {
-        setEditingCell(null);
-        return;
-      }
-      const nextRaw = overrideVal !== undefined ? overrideVal : draftValue;
-      const prevRaw = currentSheet.cells[cellKey(coord.row, coord.col)]?.raw ?? '';
-
-      setEditingCell(null);
-      if (nextRaw === prevRaw) return;
-
-      commitSheetsMutation((draft) => {
-        const s = draft[activeSheetIdx];
-        const k = cellKey(coord.row, coord.col);
-        const existing = s.cells[k];
-        if (nextRaw === '' && !existing?.format) {
-          delete s.cells[k];
-        } else {
-          const nextFormat =
-            nextRaw.includes('\n')
-              ? { ...(existing?.format || {}), wrapText: true }
-              : existing?.format;
-          s.cells[k] = { raw: nextRaw, format: nextFormat };
-        }
-        if (coord.row >= s.rowCount - 2) s.rowCount = Math.max(s.rowCount, coord.row + 10);
-        if (coord.col >= s.colCount - 2) s.colCount = Math.max(s.colCount, coord.col + 6);
-        return draft;
-      });
+      const coord = targetCoord ?? editingCell;
+      if (!coord) return;
+      const isDraft = coord.row === editingCell?.row && coord.col === editingCell.col &&
+        (overrideVal === undefined || overrideVal === draftValue);
+      commitSnapshot(isDraft ? liveSheets :
+        withCellEdit(sheets, activeSheetIdx, coord, overrideVal ?? draftValue));
     },
-    [editingCell, currentSheet, draftValue, commitSheetsMutation, activeSheetIdx]
+    [editingCell, draftValue, liveSheets, sheets, activeSheetIdx, commitSnapshot]
   );
+
+  const selectSheet = useCallback((index: number) => {
+    if (!sheets[index]) return;
+    if (editingCell) commitEdit();
+    setActiveSheetIdx(index);
+    setActiveCell({ row: 0, col: 0 });
+    setSelection({ r1: 0, c1: 0, r2: 0, c2: 0 });
+  }, [sheets, commitEdit, editingCell]);
+
+  // Only navigate on a new outline request. Otherwise a stale sidebar selection
+  // would force every footer click and Ctrl+PageDown back to the previous sheet.
+  const lastOutlineRequest = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (selectedSheetIndex == null) {
+      lastOutlineRequest.current = undefined;
+    } else if (sheets[selectedSheetIndex] && lastOutlineRequest.current !== (scrollNonce ?? selectedSheetIndex)) {
+      lastOutlineRequest.current = scrollNonce ?? selectedSheetIndex;
+      selectSheet(selectedSheetIndex);
+    }
+  }, [sheets, selectedSheetIndex, scrollNonce, selectSheet]);
 
   // Apply formatting changes to entire selected range
   const applyFormatToSelection = useCallback(
@@ -507,6 +521,7 @@ export function SpreadsheetViewer({
       commitSheetsMutation((draft) => {
         const s = draft[activeSheetIdx];
         for (let r = normSel.r1; r <= normSel.r2; r++) {
+          if (hidden?.[r]) continue;
           for (let c = normSel.c1; c <= normSel.c2; c++) {
             const k = cellKey(r, c);
             const existing = s.cells[k] || { raw: '' };
@@ -518,11 +533,11 @@ export function SpreadsheetViewer({
                 (cleaned as Record<string, unknown>)[fk] = fv;
               }
             }
-            if (existing.raw === '' && Object.keys(cleaned).length === 0) {
+            if (!existing.source && existing.raw === '' && Object.keys(cleaned).length === 0) {
               delete s.cells[k];
             } else {
               s.cells[k] = {
-                raw: existing.raw,
+                ...existing,
                 format: Object.keys(cleaned).length > 0 ? cleaned : undefined,
               };
             }
@@ -531,7 +546,7 @@ export function SpreadsheetViewer({
         return draft;
       });
     },
-    [currentSheet, normSel, commitSheetsMutation, activeSheetIdx]
+    [currentSheet, normSel, commitSheetsMutation, activeSheetIdx, hidden]
   );
 
   const toggleFormatFlag = useCallback(
@@ -557,10 +572,11 @@ export function SpreadsheetViewer({
     commitSheetsMutation((draft) => {
       const s = draft[activeSheetIdx];
       for (let r = normSel.r1; r <= normSel.r2; r++) {
+        if (hidden?.[r]) continue;
         for (let c = normSel.c1; c <= normSel.c2; c++) {
           const k = cellKey(r, c);
-          if (s.cells[k]?.format) {
-            s.cells[k] = { raw: '', format: s.cells[k].format };
+          if (s.cells[k]?.format || s.cells[k]?.source) {
+            s.cells[k] = { ...s.cells[k], raw: '' };
           } else {
             delete s.cells[k];
           }
@@ -568,24 +584,25 @@ export function SpreadsheetViewer({
       }
       return draft;
     });
-  }, [currentSheet, normSel, commitSheetsMutation, activeSheetIdx]);
+  }, [currentSheet, normSel, commitSheetsMutation, activeSheetIdx, hidden]);
 
   const clearSelectionFormat = useCallback(() => {
     if (!currentSheet) return;
     commitSheetsMutation((draft) => {
       const s = draft[activeSheetIdx];
       for (let r = normSel.r1; r <= normSel.r2; r++) {
+        if (hidden?.[r]) continue;
         for (let c = normSel.c1; c <= normSel.c2; c++) {
           const k = cellKey(r, c);
           const cell = s.cells[k];
           if (!cell) continue;
-          if (cell.raw === '') delete s.cells[k];
-          else s.cells[k] = { raw: cell.raw };
+          if (cell.raw === '' && !cell.source) delete s.cells[k];
+          else s.cells[k] = { ...cell, format: undefined };
         }
       }
       return draft;
     });
-  }, [currentSheet, normSel, commitSheetsMutation, activeSheetIdx]);
+  }, [currentSheet, normSel, commitSheetsMutation, activeSheetIdx, hidden]);
 
   // ============================================================================
   // Copy / Cut / Paste (with System Clipboard TSV interop + Formula Shifting!)
@@ -595,8 +612,11 @@ export function SpreadsheetViewer({
     (mode: 'copy' | 'cut') => {
       if (!currentSheet) return;
       const matrix: Array<Array<CellData | undefined>> = [];
+      const sourceRows: number[] = [];
       const tsvLines: string[] = [];
       for (let r = normSel.r1; r <= normSel.r2; r++) {
+        if (hidden?.[r]) continue;
+        sourceRows.push(r);
         const rowArr: Array<CellData | undefined> = [];
         const tsvCols: string[] = [];
         for (let c = normSel.c1; c <= normSel.c2; c++) {
@@ -606,18 +626,24 @@ export function SpreadsheetViewer({
         matrix.push(rowArr);
         tsvLines.push(tsvCols.join('\t'));
       }
+      if (!sourceRows.length) return;
       setClipboard({
         mode,
         sheetIndex: activeSheetIdx,
         range: { ...normSel },
         cells: matrix,
+        sourceRows,
       });
       navigator.clipboard?.writeText(tsvLines.join('\n')).catch(() => {});
       onNotify?.(mode === 'cut' ? `已剪切 ${formatRangeA1(normSel)}` : `已复制 ${formatRangeA1(normSel)}`);
     },
-    [currentSheet, normSel, evaluator, activeSheetIdx, onNotify]
+    [currentSheet, normSel, evaluator, activeSheetIdx, onNotify, hidden]
   );
 
+  const pasteTarget = useRef({ currentSheet, hidden });
+  useLayoutEffect(() => {
+    pasteTarget.current = { currentSheet, hidden };
+  }, [currentSheet, hidden]);
   const pasteAtSelection = useCallback(
     async (valuesOnly = false) => {
       if (!currentSheet) return;
@@ -629,6 +655,19 @@ export function SpreadsheetViewer({
       } catch {
         // Clipboard permission unavailable; use internal clipboard
       }
+      if (publishedRef.current !== liveSheets || pasteTarget.current.currentSheet !== currentSheet ||
+        pasteTarget.current.hidden !== hidden) {
+        onNotify?.('读取剪贴板时工作表已修改，请重新粘贴');
+        return;
+      }
+
+      const visibleDestinations = (minimum: number, fill: boolean) => {
+        const dest: number[] = [];
+        for (let r = normSel.r1; dest.length < minimum || (fill && r <= normSel.r2); r++) {
+          if (!hidden?.[r]) dest.push(r);
+        }
+        return dest;
+      };
 
       if (clipboard) {
         // Check if user copied something different outside Paperlight
@@ -638,7 +677,7 @@ export function SpreadsheetViewer({
               .map((_, ci) =>
                 evaluator.getDisplayText(
                   clipboard.sheetIndex,
-                  clipboard.range.r1 + ri,
+                  clipboard.sourceRows[ri],
                   clipboard.range.c1 + ci
                 )
               )
@@ -649,9 +688,10 @@ export function SpreadsheetViewer({
         if (!externalText || externalText.replace(/\r\n/g, '\n').trim() === internalTsv.trim()) {
           const srcRows = clipboard.cells.length;
           const srcCols = clipboard.cells[0]?.length || 0;
-          const destR1 = normSel.r1;
+          const destRows = visibleDestinations(srcRows, true);
+          const destR1 = destRows[0];
           const destC1 = normSel.c1;
-          const fillRows = Math.max(srcRows, normSel.r2 - normSel.r1 + 1);
+          const fillRows = destRows.length;
           const fillCols = Math.max(srcCols, normSel.c2 - normSel.c1 + 1);
 
           commitSheetsMutation((draft) => {
@@ -659,7 +699,7 @@ export function SpreadsheetViewer({
             if (clipboard.mode === 'cut') {
               const srcSheet = draft[clipboard.sheetIndex];
               if (srcSheet) {
-                for (let r = clipboard.range.r1; r <= clipboard.range.r2; r++) {
+                for (const r of clipboard.sourceRows) {
                   for (let c = clipboard.range.c1; c <= clipboard.range.c2; c++) {
                     delete srcSheet.cells[cellKey(r, c)];
                   }
@@ -671,7 +711,7 @@ export function SpreadsheetViewer({
               for (let ci = 0; ci < fillCols; ci++) {
                 const sr = ri % srcRows;
                 const sc = ci % srcCols;
-                const tr = destR1 + ri;
+                const tr = destRows[ri];
                 const tc = destC1 + ci;
                 const srcCell = clipboard.cells[sr]?.[sc];
                 const k = cellKey(tr, tc);
@@ -679,7 +719,7 @@ export function SpreadsheetViewer({
                 if (valuesOnly) {
                   const val = evaluator.getDisplayText(
                     clipboard.sheetIndex,
-                    clipboard.range.r1 + sr,
+                    clipboard.sourceRows[sr],
                     clipboard.range.c1 + sc
                   );
                   const existingFmt = targetSheet.cells[k]?.format;
@@ -689,8 +729,8 @@ export function SpreadsheetViewer({
                   delete targetSheet.cells[k];
                 } else {
                   const cloned = cloneCellData(srcCell)!;
-                  if (cloned.raw.startsWith('=')) {
-                    const dRow = tr - (clipboard.range.r1 + sr);
+                  if (isFormulaCell(cloned)) {
+                    const dRow = tr - clipboard.sourceRows[sr];
                     const dCol = tc - (clipboard.range.c1 + sc);
                     cloned.raw = shiftFormulaReferences(cloned.raw, dRow, dCol);
                   }
@@ -699,15 +739,15 @@ export function SpreadsheetViewer({
               }
             }
 
-            targetSheet.rowCount = Math.max(targetSheet.rowCount, destR1 + fillRows + 8);
+            targetSheet.rowCount = Math.max(targetSheet.rowCount, destRows.at(-1)! + 9);
             targetSheet.colCount = Math.max(targetSheet.colCount, destC1 + fillCols + 4);
             return draft;
-          });
+          }, undefined, clipboard.mode === 'cut' && clipboard.sheetIndex !== activeSheetIdx);
 
           setSelection({
             r1: destR1,
             c1: destC1,
-            r2: destR1 + fillRows - 1,
+            r2: destRows.at(-1)!,
             c2: destC1 + fillCols - 1,
           });
           if (clipboard.mode === 'cut') setClipboard(null);
@@ -722,30 +762,31 @@ export function SpreadsheetViewer({
           .replace(/\n$/, '')
           .split('\n')
           .map((line) => line.split('\t'));
-        const destR1 = normSel.r1;
+        const destRows = visibleDestinations(rows.length, false);
+        const destR1 = destRows[0];
         const destC1 = normSel.c1;
         commitSheetsMutation((draft) => {
           const s = draft[activeSheetIdx];
           rows.forEach((cols, ri) => {
             cols.forEach((val, ci) => {
-              const k = cellKey(destR1 + ri, destC1 + ci);
+              const k = cellKey(destRows[ri], destC1 + ci);
               const existingFmt = s.cells[k]?.format;
               s.cells[k] = { raw: val, format: existingFmt };
             });
           });
-          s.rowCount = Math.max(s.rowCount, destR1 + rows.length + 8);
+          s.rowCount = Math.max(s.rowCount, destRows.at(-1)! + 9);
           s.colCount = Math.max(s.colCount, destC1 + Math.max(...rows.map((r) => r.length)) + 4);
           return draft;
         });
         setSelection({
           r1: destR1,
           c1: destC1,
-          r2: destR1 + rows.length - 1,
+          r2: destRows.at(-1)!,
           c2: destC1 + Math.max(1, ...rows.map((r) => r.length)) - 1,
         });
       }
     },
-    [currentSheet, clipboard, evaluator, normSel, commitSheetsMutation, activeSheetIdx]
+    [currentSheet, clipboard, evaluator, normSel, commitSheetsMutation, activeSheetIdx, liveSheets, onNotify, hidden]
   );
 
   // ============================================================================
@@ -755,14 +796,16 @@ export function SpreadsheetViewer({
   const fillDownShortcut = useCallback(() => {
     if (!currentSheet) return;
     if (normSel.r2 === normSel.r1 && normSel.r1 > 0) {
+      const previous = visibleRow(hidden, normSel.r1 - 1, -1, currentSheet.rowCount);
+      if (previous < 0) return;
       // Single row selected: copy from row above (WPS Ctrl+D behavior!)
       commitSheetsMutation((draft) => {
         const s = draft[activeSheetIdx];
         for (let c = normSel.c1; c <= normSel.c2; c++) {
-          const above = cloneCellData(s.cells[cellKey(normSel.r1 - 1, c)]);
+          const above = cloneCellData(s.cells[cellKey(previous, c)]);
           if (!above) delete s.cells[cellKey(normSel.r1, c)];
           else {
-            if (above.raw.startsWith('=')) above.raw = shiftFormulaReferences(above.raw, 1, 0);
+            if (isFormulaCell(above)) above.raw = shiftFormulaReferences(above.raw, normSel.r1 - previous, 0);
             s.cells[cellKey(normSel.r1, c)] = above;
           }
         }
@@ -771,16 +814,19 @@ export function SpreadsheetViewer({
       return;
     }
     if (normSel.r2 > normSel.r1) {
+      const first = visibleRow(hidden, normSel.r1, 1, currentSheet.rowCount);
+      if (first < 0 || first >= normSel.r2) return;
       commitSheetsMutation((draft) => {
         const s = draft[activeSheetIdx];
         for (let c = normSel.c1; c <= normSel.c2; c++) {
-          const top = s.cells[cellKey(normSel.r1, c)];
-          for (let r = normSel.r1 + 1; r <= normSel.r2; r++) {
+          const top = s.cells[cellKey(first, c)];
+          for (let r = first + 1; r <= normSel.r2; r++) {
+            if (hidden?.[r]) continue;
             const cloned = cloneCellData(top);
             if (!cloned) delete s.cells[cellKey(r, c)];
             else {
-              if (cloned.raw.startsWith('=')) {
-                cloned.raw = shiftFormulaReferences(cloned.raw, r - normSel.r1, 0);
+              if (isFormulaCell(cloned)) {
+                cloned.raw = shiftFormulaReferences(cloned.raw, r - first, 0);
               }
               s.cells[cellKey(r, c)] = cloned;
             }
@@ -789,7 +835,7 @@ export function SpreadsheetViewer({
         return draft;
       });
     }
-  }, [currentSheet, normSel, commitSheetsMutation, activeSheetIdx]);
+  }, [currentSheet, normSel, commitSheetsMutation, activeSheetIdx, hidden]);
 
   const fillRightShortcut = useCallback(() => {
     if (!currentSheet) return;
@@ -797,10 +843,11 @@ export function SpreadsheetViewer({
       commitSheetsMutation((draft) => {
         const s = draft[activeSheetIdx];
         for (let r = normSel.r1; r <= normSel.r2; r++) {
+          if (hidden?.[r]) continue;
           const left = cloneCellData(s.cells[cellKey(r, normSel.c1 - 1)]);
           if (!left) delete s.cells[cellKey(r, normSel.c1)];
           else {
-            if (left.raw.startsWith('=')) left.raw = shiftFormulaReferences(left.raw, 0, 1);
+            if (isFormulaCell(left)) left.raw = shiftFormulaReferences(left.raw, 0, 1);
             s.cells[cellKey(r, normSel.c1)] = left;
           }
         }
@@ -812,12 +859,13 @@ export function SpreadsheetViewer({
       commitSheetsMutation((draft) => {
         const s = draft[activeSheetIdx];
         for (let r = normSel.r1; r <= normSel.r2; r++) {
+          if (hidden?.[r]) continue;
           const left = s.cells[cellKey(r, normSel.c1)];
           for (let c = normSel.c1 + 1; c <= normSel.c2; c++) {
             const cloned = cloneCellData(left);
             if (!cloned) delete s.cells[cellKey(r, c)];
             else {
-              if (cloned.raw.startsWith('=')) {
+              if (isFormulaCell(cloned)) {
                 cloned.raw = shiftFormulaReferences(cloned.raw, 0, c - normSel.c1);
               }
               s.cells[cellKey(r, c)] = cloned;
@@ -827,7 +875,7 @@ export function SpreadsheetViewer({
         return draft;
       });
     }
-  }, [currentSheet, normSel, commitSheetsMutation, activeSheetIdx]);
+  }, [currentSheet, normSel, commitSheetsMutation, activeSheetIdx, hidden]);
 
   const executeAutoFill = useCallback(
     (target: CellRange) => {
@@ -944,7 +992,7 @@ export function SpreadsheetViewer({
           if (!item.cell) {
             delete s.cells[cellKey(tr, tc)];
           } else {
-            if (item.cell.raw.startsWith('=')) {
+            if (isFormulaCell(item.cell)) {
               item.cell.raw = shiftFormulaReferences(item.cell.raw, destR1 - normSel.r1, destC1 - normSel.c1);
             }
             s.cells[cellKey(tr, tc)] = item.cell;
@@ -996,105 +1044,18 @@ export function SpreadsheetViewer({
     startEditing(activeCell, '=SUM(');
   }, [currentSheet, activeCell, evaluator, activeSheetIdx, commitEdit, startEditing]);
 
-  const insertRowAt = useCallback(
-    (insertAt: number) => {
-      commitSheetsMutation((draft) => {
-        const s = draft[activeSheetIdx];
-        const nextCells: Record<string, CellData> = {};
-        for (const [k, cell] of Object.entries(s.cells)) {
-          const [r, c] = k.split(',').map(Number);
-          nextCells[cellKey(r >= insertAt ? r + 1 : r, c)] = cell;
-        }
-        s.cells = nextCells;
-        s.rowCount += 1;
-        s.merges = s.merges.map((m) => ({
-          r1: m.r1 >= insertAt ? m.r1 + 1 : m.r1,
-          r2: m.r2 >= insertAt ? m.r2 + 1 : m.r2,
-          c1: m.c1,
-          c2: m.c2,
-        }));
-        return draft;
-      });
-    },
-    [commitSheetsMutation, activeSheetIdx]
-  );
-
-  const deleteRowAt = useCallback(
-    (delRow: number) => {
-      commitSheetsMutation((draft) => {
-        const s = draft[activeSheetIdx];
-        const nextCells: Record<string, CellData> = {};
-        for (const [k, cell] of Object.entries(s.cells)) {
-          const [r, c] = k.split(',').map(Number);
-          if (r === delRow) continue;
-          nextCells[cellKey(r > delRow ? r - 1 : r, c)] = cell;
-        }
-        s.cells = nextCells;
-        s.rowCount = Math.max(MIN_GRID_ROWS, s.rowCount - 1);
-        s.merges = s.merges
-          .filter((m) => !(m.r1 === delRow && m.r2 === delRow))
-          .map((m) => ({
-            r1: m.r1 > delRow ? m.r1 - 1 : m.r1,
-            r2: m.r2 >= delRow ? Math.max(m.r1, m.r2 - 1) : m.r2,
-            c1: m.c1,
-            c2: m.c2,
-          }));
-        return draft;
-      });
-    },
-    [commitSheetsMutation, activeSheetIdx]
-  );
-
-  const insertColAt = useCallback(
-    (insertAt: number) => {
-      commitSheetsMutation((draft) => {
-        const s = draft[activeSheetIdx];
-        const nextCells: Record<string, CellData> = {};
-        for (const [k, cell] of Object.entries(s.cells)) {
-          const [r, c] = k.split(',').map(Number);
-          nextCells[cellKey(r, c >= insertAt ? c + 1 : c)] = cell;
-        }
-        const nextWidths: Record<number, number> = {};
-        for (const [cStr, w] of Object.entries(s.colWidths)) {
-          const c = Number(cStr);
-          nextWidths[c >= insertAt ? c + 1 : c] = w;
-        }
-        s.cells = nextCells;
-        s.colWidths = nextWidths;
-        s.colCount += 1;
-        return draft;
-      });
-    },
-    [commitSheetsMutation, activeSheetIdx]
-  );
-
-  const deleteColAt = useCallback(
-    (delCol: number) => {
-      commitSheetsMutation((draft) => {
-        const s = draft[activeSheetIdx];
-        const nextCells: Record<string, CellData> = {};
-        for (const [k, cell] of Object.entries(s.cells)) {
-          const [r, c] = k.split(',').map(Number);
-          if (c === delCol) continue;
-          nextCells[cellKey(r, c > delCol ? c - 1 : c)] = cell;
-        }
-        const nextWidths: Record<number, number> = {};
-        for (const [cStr, w] of Object.entries(s.colWidths)) {
-          const c = Number(cStr);
-          if (c === delCol) continue;
-          nextWidths[c > delCol ? c - 1 : c] = w;
-        }
-        s.cells = nextCells;
-        s.colWidths = nextWidths;
-        s.colCount = Math.max(MIN_GRID_COLS, s.colCount - 1);
-        return draft;
-      });
-    },
-    [commitSheetsMutation, activeSheetIdx]
-  );
+  const changeStructure = (axis: 'row' | 'col', index: number, delta: 1 | -1) => {
+    if (hidden) return onNotify?.('请先清除筛选，再插入或删除行列');
+    commitSnapshot(editStructure(liveSheets, activeSheetIdx, axis, index, delta));
+  };
+  const insertRowAt = (index: number) => changeStructure('row', index, 1);
+  const deleteRowAt = (index: number) => changeStructure('row', index, -1);
+  const insertColAt = (index: number) => changeStructure('col', index, 1);
+  const deleteColAt = (index: number) => changeStructure('col', index, -1);
 
   const toggleMergeSelection = useCallback(() => {
     if (!currentSheet) return;
+    if (hidden) return onNotify?.('请先清除筛选，再调整合并区域');
     if (normSel.r1 === normSel.r2 && normSel.c1 === normSel.c2) {
       // Unmerge if active cell is inside an existing merge
       const hasMerge = currentSheet.merges.some((m) => isCellInRange(normSel.r1, normSel.c1, m));
@@ -1124,66 +1085,26 @@ export function SpreadsheetViewer({
       }
       return draft;
     });
-  }, [currentSheet, normSel, commitSheetsMutation, activeSheetIdx, onNotify]);
+  }, [currentSheet, normSel, commitSheetsMutation, activeSheetIdx, onNotify, hidden]);
 
-  const sortByColumn = useCallback(
-    (colIdx: number, asc: boolean) => {
-      if (!currentSheet) return;
-      // Sort rows 1..lastUsedRow (preserving row 0 header!)
-      let lastRow = 0;
-      let lastCol = colIdx;
-      for (const [k, cell] of Object.entries(currentSheet.cells)) {
-        if (!cell || cell.raw === '') continue;
-        const [r, c] = k.split(',').map(Number);
-        if (r > lastRow) lastRow = r;
-        if (c > lastCol) lastCol = c;
-      }
-      if (lastRow < 2) return;
-
-      commitSheetsMutation((draft) => {
-        const s = draft[activeSheetIdx];
-        const rowIndices = Array.from({ length: lastRow }, (_, i) => i + 1);
-        const rowsData = rowIndices.map((r) => {
-          const vals: Record<number, CellData> = {};
-          for (let c = 0; c <= lastCol; c++) {
-            const cell = s.cells[cellKey(r, c)];
-            if (cell) vals[c] = cell;
-          }
-          const sortVal = evaluator.getValue(activeSheetIdx, r, colIdx);
-          return { vals, sortVal };
-        });
-
-        rowsData.sort((a, b) => {
-          const av = a.sortVal;
-          const bv = b.sortVal;
-          if (av === null && bv === null) return 0;
-          if (av === null) return 1;
-          if (bv === null) return -1;
-          let cmp: number;
-          if (typeof av === 'number' && typeof bv === 'number') {
-            cmp = av - bv;
-          } else {
-            cmp = String(av).localeCompare(String(bv), 'zh-CN');
-          }
-          return asc ? cmp : -cmp;
-        });
-
-        for (let i = 0; i < rowIndices.length; i++) {
-          const r = rowIndices[i];
-          for (let c = 0; c <= lastCol; c++) delete s.cells[cellKey(r, c)];
-          for (const [cStr, cell] of Object.entries(rowsData[i].vals)) {
-            s.cells[cellKey(r, Number(cStr))] = cell;
-          }
-        }
-        return draft;
-      });
-      onNotify?.(`已按 ${colIndexToLetter(colIdx)} 列${asc ? '升序' : '降序'}排列`);
-    },
-    [currentSheet, evaluator, activeSheetIdx, commitSheetsMutation, onNotify]
-  );
+  const sortByColumn = (colIdx: number, asc: boolean, range?: CellRange, header = view.header) => {
+    setReport(null);
+    const sheet = liveSheets[activeSheetIdx];
+    const values = liveSheets === sheets ? evaluator : createWorkbookEvaluator(liveSheets);
+    const sorted = sortSheetRows(sheet, asc, (row) => values.getValue(activeSheetIdx, row, colIdx),
+      { header, range, hidden });
+    if (sorted === 'merged') return onNotify?.('请先取消合并单元格，再进行排序');
+    if (sorted === 'unsupported') return onNotify?.('无法安全调整公式引用，已取消排序');
+    if (sorted === sheet) return onNotify?.('可见数据已按该顺序排列');
+    const next = liveSheets.slice();
+    next[activeSheetIdx] = sorted;
+    commitSnapshot(next);
+    onNotify?.(`已按 ${colIndexToLetter(colIdx)} 列${asc ? '升序' : '降序'}排列`);
+  };
 
   // Sheet CRUD
   const addNewSheet = useCallback(() => {
+    if (singleSheet) return;
     let idx = sheets.length + 1;
     while (sheets.some((s) => s.name === `Sheet${idx}`)) idx++;
     const newSheet: SheetModel = {
@@ -1198,71 +1119,97 @@ export function SpreadsheetViewer({
       frozenRows: 0,
     };
     commitSheetsMutation((draft) => [...draft, newSheet], sheets.length);
-  }, [sheets, commitSheetsMutation]);
+  }, [sheets, singleSheet, commitSheetsMutation]);
 
   const deleteSheetAt = useCallback(
     (idx: number) => {
-      if (sheets.length <= 1) {
+      if (singleSheet || sheets.length <= 1) {
         onNotify?.('至少保留一个工作表');
         return;
       }
       const nextIdx = Math.max(0, Math.min(idx, sheets.length - 2));
       commitSheetsMutation((draft) => draft.filter((_, i) => i !== idx), nextIdx);
     },
-    [sheets.length, commitSheetsMutation, onNotify]
+    [sheets.length, singleSheet, commitSheetsMutation, onNotify]
   );
 
   const duplicateSheetAt = useCallback(
     (idx: number) => {
-      const target = sheets[idx];
-      if (!target) return;
+      const target = liveSheets[idx];
+      if (!target || singleSheet) return;
       const copy = cloneSheet(target);
       copy.id = `sheet-${Date.now()}`;
-      copy.name = `${target.name} (副本)`.slice(0, 31);
+      let number = 1;
+      do {
+        const suffix = number === 1 ? ' (副本)' : ' (副本 ' + number + ')';
+        copy.name = target.name.slice(0, 31 - suffix.length) + suffix;
+        number++;
+      } while (sheets.some((s) => s.name.toLowerCase() === copy.name.toLowerCase()));
       commitSheetsMutation((draft) => {
         draft.splice(idx + 1, 0, copy);
         return draft;
       }, idx + 1);
     },
-    [sheets, commitSheetsMutation]
+    [sheets, liveSheets, singleSheet, commitSheetsMutation]
   );
 
   const commitSheetRename = useCallback(
     (idx: number, nextName: string) => {
       const trimmed = nextName.trim().slice(0, 31);
       setRenamingSheetIdx(null);
-      if (!trimmed || trimmed === sheets[idx]?.name) return;
+      if (singleSheet || !trimmed || trimmed === sheets[idx]?.name) return;
+      if (/[\\/*?:[\]]/.test(trimmed) ||
+          sheets.some((s, i) => i !== idx && s.name.toLowerCase() === trimmed.toLowerCase())) {
+        onNotify?.('工作表名称重复或包含无效字符');
+        return;
+      }
       commitSheetsMutation((draft) => {
         if (draft[idx]) draft[idx].name = trimmed;
         return draft;
       });
     },
-    [sheets, commitSheetsMutation]
+    [sheets, singleSheet, commitSheetsMutation, onNotify]
   );
 
   // ============================================================================
   // Column & Row Resize Drag Handlers
   // ============================================================================
 
-  const startColResize = (e: React.MouseEvent, colIdx: number) => {
+  const resizeCleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => resizeCleanup.current?.(), []);
+
+  const startResize = (e: React.MouseEvent, axis: 'row' | 'col', index: number) => {
+    if (!currentSheet) return;
     e.preventDefault();
     e.stopPropagation();
-    const startX = e.clientX;
-    const startW = currentSheet?.colWidths[colIdx] || DEFAULT_COL_WIDTH;
-
+    resizeCleanup.current?.();
+    const row = axis === 'row';
+    const field = row ? 'rowHeights' : 'colWidths';
+    const start = row ? e.clientY : e.clientX;
+    const size = currentSheet[field][index] || (row ? DEFAULT_ROW_HEIGHT : DEFAULT_COL_WIDTH);
+    let resized = false;
     const onMove = (ev: MouseEvent) => {
-      const nextW = Math.max(44, Math.min(520, startW + (ev.clientX - startX)));
-      setSheets((prev) =>
-        prev.map((s, idx) =>
-          idx === activeSheetIdx ? { ...s, colWidths: { ...s.colWidths, [colIdx]: nextW } } : s
-        )
-      );
+      const delta = (row ? ev.clientY : ev.clientX) - start;
+      const next = row ? Math.max(22, Math.min(240, size + delta))
+        : Math.max(44, Math.min(520, size + delta));
+      const model = liveSheets.slice();
+      model[activeSheetIdx] = {
+        ...liveSheets[activeSheetIdx],
+        [field]: { ...currentSheet[field], [index]: next },
+      };
+      if (!resized) {
+        commitSnapshot(model);
+        resized = true;
+      } else {
+        setSheets(model);
+      }
     };
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
-      scheduleSyncToDocument(sheets, activeSheetIdx);
+      resizeCleanup.current = null;
     };
+    resizeCleanup.current = onUp;
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
   };
@@ -1285,28 +1232,7 @@ export function SpreadsheetViewer({
     });
   };
 
-  const startRowResize = (e: React.MouseEvent, rowIdx: number) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const startY = e.clientY;
-    const startH = currentSheet?.rowHeights[rowIdx] || DEFAULT_ROW_HEIGHT;
 
-    const onMove = (ev: MouseEvent) => {
-      const nextH = Math.max(22, Math.min(240, startH + (ev.clientY - startY)));
-      setSheets((prev) =>
-        prev.map((s, idx) =>
-          idx === activeSheetIdx ? { ...s, rowHeights: { ...s.rowHeights, [rowIdx]: nextH } } : s
-        )
-      );
-    };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      scheduleSyncToDocument(sheets, activeSheetIdx);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  };
 
   // Global mouseup to complete drag selection / fill handle / drag-move
   useEffect(() => {
@@ -1349,47 +1275,25 @@ export function SpreadsheetViewer({
         return Boolean(cell && cell.raw.trim() !== '');
       };
 
-      if (jumpEdge) {
-        const startFilled = isNonEmpty(nextR, nextC);
-        const stepNextR = nextR + dRow;
-        const stepNextC = nextC + dCol;
-        const nextFilled =
-          stepNextR >= 0 &&
-          stepNextR < currentSheet.rowCount &&
-          stepNextC >= 0 &&
-          stepNextC < currentSheet.colCount &&
-          isNonEmpty(stepNextR, stepNextC);
-
-        if (startFilled && nextFilled) {
-          while (
-            nextR + dRow >= 0 &&
-            nextR + dRow < currentSheet.rowCount &&
-            nextC + dCol >= 0 &&
-            nextC + dCol < currentSheet.colCount &&
-            isNonEmpty(nextR + dRow, nextC + dCol)
-          ) {
-            nextR += dRow;
-            nextC += dCol;
-          }
-        } else {
-          nextR = Math.max(0, Math.min(currentSheet.rowCount - 1, nextR + dRow));
-          nextC = Math.max(0, Math.min(currentSheet.colCount - 1, nextC + dCol));
-          while (
-            nextR + dRow >= 0 &&
-            nextR + dRow < currentSheet.rowCount &&
-            nextC + dCol >= 0 &&
-            nextC + dCol < currentSheet.colCount &&
-            !isNonEmpty(nextR, nextC)
-          ) {
-            nextR += dRow;
-            nextC += dCol;
-          }
-        }
+      if (jumpEdge && dRow) {
+        nextR = dataEdge(nextR, dRow > 0 ? 1 : -1, currentSheet.rowCount, (r) => isNonEmpty(r, nextC), hidden);
+      } else if (jumpEdge && dCol) {
+        nextC = dataEdge(nextC, dCol > 0 ? 1 : -1, currentSheet.colCount, (c) => isNonEmpty(nextR, c));
       } else {
         nextR = Math.max(0, Math.min(currentSheet.rowCount - 1, nextR + dRow));
         nextC = Math.max(0, Math.min(currentSheet.colCount - 1, nextC + dCol));
       }
 
+      if (!extend && currentSheet.merges.length) {
+        const target = mergedTarget(currentSheet, { row: nextR, col: nextC }, activeCell);
+        nextR = target.row;
+        nextC = target.col;
+      }
+      if (hidden?.[nextR]) {
+        const next = visibleRow(hidden, nextR, dRow < 0 ? -1 : 1, currentSheet.rowCount);
+        nextR = next < 0 ? anchor.row : next;
+      }
+      reveal({ row: nextR, col: nextC });
       if (extend) {
         setSelection({ r1: activeCell.row, c1: activeCell.col, r2: nextR, c2: nextC });
       } else {
@@ -1397,7 +1301,7 @@ export function SpreadsheetViewer({
         setSelection({ r1: nextR, c1: nextC, r2: nextR, c2: nextC });
       }
     },
-    [currentSheet, activeCell, selection]
+    [currentSheet, activeCell, selection, reveal, hidden]
   );
 
   // ============================================================================
@@ -1406,8 +1310,17 @@ export function SpreadsheetViewer({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!currentSheet) return;
+      if (!currentSheet || report || document.querySelector('.pl-unsaved-dialog[open], .pl-modal-backdrop')) return;
       const target = e.target as HTMLElement | null;
+      if (target?.closest('.pl-split-notes') || document.activeElement?.closest('.pl-split-notes')) return;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && ['f', 'h'].includes(e.key.toLowerCase())) {
+        if (target && !containerRef.current?.contains(target) && target !== document.body) return;
+        e.preventDefault();
+        setFindOpen(true);
+        setFindReplaceOpen(e.key.toLowerCase() === 'h');
+        requestAnimationFrame(() => { findInputRef.current?.focus(); findInputRef.current?.select(); });
+        return;
+      }
       const isToolbarInput =
         target &&
         (target === formulaInputRef.current ||
@@ -1415,9 +1328,18 @@ export function SpreadsheetViewer({
           target === nameBoxInputRef.current ||
           target.closest('.pl-modal-backdrop') ||
           target.closest('.pl-sheet-rename-input'));
-      if (isToolbarInput) return;
-
       const mod = e.metaKey || e.ctrlKey;
+      if (isToolbarInput && target !== formulaInputRef.current) return;
+      if (mod && (e.key === 'PageDown' || e.key === 'PageUp')) {
+        e.preventDefault();
+        const index = activeSheetIdx + (e.key === 'PageDown' ? 1 : -1);
+        if (index >= 0 && index < sheets.length) {
+          selectSheet(index);
+          requestAnimationFrame(() => containerRef.current?.focus({ preventScroll: true }));
+        }
+        return;
+      }
+      if (isToolbarInput) return;
 
       // When inline editing cell
       if (editingCell) {
@@ -1440,18 +1362,6 @@ export function SpreadsheetViewer({
         target &&
         (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
       ) {
-        return;
-      }
-
-      // WPS Sheet Tab Switching: Ctrl+PageUp / Ctrl+PageDown
-      if (mod && e.key === 'PageDown') {
-        e.preventDefault();
-        if (activeSheetIdx < sheets.length - 1) setActiveSheetIdx(activeSheetIdx + 1);
-        return;
-      }
-      if (mod && e.key === 'PageUp') {
-        e.preventDefault();
-        if (activeSheetIdx > 0) setActiveSheetIdx(activeSheetIdx - 1);
         return;
       }
 
@@ -1551,20 +1461,6 @@ export function SpreadsheetViewer({
           });
           return;
         }
-        if (key === 'f') {
-          e.preventDefault();
-          setFindOpen(true);
-          setFindReplaceOpen(false);
-          requestAnimationFrame(() => findInputRef.current?.focus());
-          return;
-        }
-        if (key === 'h') {
-          e.preventDefault();
-          setFindOpen(true);
-          setFindReplaceOpen(true);
-          requestAnimationFrame(() => findInputRef.current?.focus());
-          return;
-        }
         if (key === 'g') {
           e.preventDefault();
           nameBoxInputRef.current?.focus();
@@ -1578,6 +1474,7 @@ export function SpreadsheetViewer({
         }
         if (e.key === 'Home') {
           e.preventDefault();
+          reveal({ row: 0, col: 0 });
           setActiveCell({ row: 0, col: 0 });
           setSelection({ r1: 0, c1: 0, r2: 0, c2: 0 });
           return;
@@ -1589,9 +1486,11 @@ export function SpreadsheetViewer({
           for (const [k, cell] of Object.entries(currentSheet.cells)) {
             if (!cell || cell.raw === '') continue;
             const [r, c] = k.split(',').map(Number);
+            if (hidden?.[r]) continue;
             if (r > maxR) maxR = r;
             if (c > maxC) maxC = c;
           }
+          reveal({ row: maxR, col: maxC });
           setActiveCell({ row: maxR, col: maxC });
           setSelection({ r1: maxR, c1: maxC, r2: maxR, c2: maxC });
           return;
@@ -1629,6 +1528,7 @@ export function SpreadsheetViewer({
         moveSelectionBy(e.shiftKey ? -1 : 1, 0, false, false);
       } else if (e.key === 'Home') {
         e.preventDefault();
+        reveal({ row: activeCell.row, col: 0 });
         setActiveCell({ row: activeCell.row, col: 0 });
         setSelection({ r1: activeCell.row, c1: 0, r2: activeCell.row, c2: 0 });
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -1641,6 +1541,7 @@ export function SpreadsheetViewer({
       } else if (!mod && !e.altKey && (e.key.length === 1 || e.key === 'Process')) {
         // Mount and focus inline editor synchronously so the browser's own native
         // text input / IME inserts the character cleanly once without duplication.
+        reveal(activeCell);
         flushSync(() => {
           setSelection({
             r1: activeCell.row,
@@ -1649,9 +1550,11 @@ export function SpreadsheetViewer({
             c2: activeCell.col,
           });
           setEditingCell(activeCell);
-          setDraftValue('');
+          // A cancelled IME composition must leave the previous content intact.
+          setDraftValue(currentSheet.cells[cellKey(activeCell.row, activeCell.col)]?.raw ?? '');
         });
         cellInputRef.current?.focus();
+        cellInputRef.current?.select();
       }
     };
 
@@ -1659,6 +1562,8 @@ export function SpreadsheetViewer({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     currentSheet,
+    hidden,
+    report,
     editingCell,
     draftValue,
     activeCell,
@@ -1666,6 +1571,8 @@ export function SpreadsheetViewer({
     sheets.length,
     normSel,
     handleAutoSum,
+    selectSheet,
+    reveal,
     startEditing,
     handleUndo,
     handleRedo,
@@ -1690,6 +1597,7 @@ export function SpreadsheetViewer({
       (m) => m.row > activeCell.row || (m.row === activeCell.row && m.col > activeCell.col)
     );
     const target = after || findMatches[0];
+    reveal(target);
     setActiveCell(target);
     setSelection({ r1: target.row, c1: target.col, r2: target.row, c2: target.col });
   };
@@ -1701,6 +1609,7 @@ export function SpreadsheetViewer({
     commitSheetsMutation((draft) => {
       const s = draft[activeSheetIdx];
       for (const [k, cell] of Object.entries(s.cells)) {
+        if (hidden?.[Number(k.slice(0, k.indexOf(',')))]) continue;
         if (cell.raw.includes(q)) {
           s.cells[k] = { ...cell, raw: cell.raw.split(q).join(replaceText) };
           count++;
@@ -1718,11 +1627,15 @@ export function SpreadsheetViewer({
   const exportWorkbook = async (format: 'xlsx' | 'csv') => {
     const baseName = name.replace(/\.[^.]+$/, '');
     if (format === 'csv') {
-      const csv = serializeSheetToDelimited({ sheets }, activeSheetIdx, ',');
+      const csv = serializeSheetToDelimited({ sheets: liveSheets }, activeSheetIdx, ',');
       triggerBlobDownload(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${baseName}.csv`);
       onNotify?.(`已导出 ${baseName}.csv`);
     } else {
-      const bytes = await serializeWorkbookToXlsx({ sheets });
+      const bytes = await encodeXlsx(liveSheets).catch((err) => {
+        onNotify?.(err instanceof Error ? err.message : 'XLSX 导出失败');
+        return null;
+      });
+      if (!bytes) return;
       triggerBlobDownload(
         new Blob([new Uint8Array(bytes)], {
           type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -1768,7 +1681,12 @@ export function SpreadsheetViewer({
       setActiveCell({ row, col });
       setSelection({ r1: row, c1: col, r2: row, c2: col });
     }
-    const items: ContextMenuItem[] = [
+    setContextMenu({ kind: 'cell', x: e.clientX, y: e.clientY, row, col });
+  };
+
+  // Build actions after React has applied the right-click selection. Capturing
+  // them in the event handler would cut or clear the previously selected cells.
+  const cellMenuItems = ({ row, col }: CellCoord): ContextMenuItem[] => [
       { id: 'c-cut', label: '剪切', shortcut: 'Ctrl+X', icon: <Scissors size={13} />, onClick: () => copySelection('cut') },
       { id: 'c-copy', label: '复制', shortcut: 'Ctrl+C', icon: <Copy size={13} />, onClick: () => copySelection('copy') },
       { id: 'c-paste', label: '粘贴', shortcut: 'Ctrl+V', onClick: () => pasteAtSelection(false) },
@@ -1783,13 +1701,15 @@ export function SpreadsheetViewer({
       { id: 'c-clear', label: '清除内容', shortcut: 'Del', onClick: clearSelectionContents },
       { id: 'c-clear-fmt', label: '清除格式', icon: <Eraser size={13} />, onClick: clearSelectionFormat },
     ];
-    setContextMenu({ open: true, x: e.clientX, y: e.clientY, items });
-  };
 
   const openSheetTabContextMenu = (e: React.MouseEvent, idx: number) => {
     e.preventDefault();
     e.stopPropagation();
-    const items: ContextMenuItem[] = [
+    if (singleSheet) return;
+    setContextMenu({ kind: 'sheet', x: e.clientX, y: e.clientY, index: idx });
+  };
+
+  const sheetMenuItems = (idx: number): ContextMenuItem[] => [
       {
         id: 'st-rename',
         label: '重命名工作表',
@@ -1808,8 +1728,6 @@ export function SpreadsheetViewer({
         onClick: () => deleteSheetAt(idx),
       },
     ];
-    setContextMenu({ open: true, x: e.clientX, y: e.clientY, items });
-  };
 
   // ============================================================================
   // Mouse Interactions on Cells
@@ -2188,7 +2106,7 @@ export function SpreadsheetViewer({
         <span className="pl-divider-v" />
 
         {/* Structure & Sort & Search */}
-        <div className="pl-sheet-ribbon-group">
+        <div className="pl-sheet-ribbon-group pl-report-buttons">
           <button
             type="button"
             className="pl-md-btn"
@@ -2221,6 +2139,18 @@ export function SpreadsheetViewer({
           >
             <ArrowUpZA size={14} />
           </button>
+          <button type="button" className="pl-md-btn" onClick={() => setReport({ mode: 'sort' })}>
+            范围排序
+          </button>
+          <button type="button" className={`pl-md-btn ${projection ? 'is-active' : ''}`}
+            onClick={() => openFilter(activeCell.col)}>
+            <Funnel size={13} />筛选
+          </button>
+          {singleSheet && currentSheet.delimited && (
+            <button type="button" className="pl-md-btn" onClick={() => setReport({ mode: 'import' })}>
+              <TableProperties size={13} />导入预览
+            </button>
+          )}
           <button
             type="button"
             className={`pl-md-btn ${currentSheet.frozenRows > 0 ? 'is-active' : ''}`}
@@ -2269,6 +2199,27 @@ export function SpreadsheetViewer({
         </div>
       </div>
 
+      {projection && (
+        <div className="pl-report-status">
+          <strong>已筛选 {projection.count} / {projection.total} 行</strong>
+          {Object.entries(view.filters).map(([column, values]) => {
+            const col = Number(column);
+            const label = colIndexToLetter(col) + ' 列';
+            const example = Array.from(values).slice(0, 3).map((s) => s || '空白').join('、');
+            return (
+              <button type="button" className="pl-pill-btn" key={col} title={example}
+                aria-label={'清除 ' + label + '筛选'} onClick={() => changeView(setColumnFilter(view, col))}>
+                {label} · {values.size === 1 ? example.slice(0, 18) : values.size + ' 项'} <X size={12} />
+              </button>
+            );
+          })}
+          <span>保存包含全部行</span>
+          <button type="button" className="pl-pill-btn" onClick={() => changeView({ ...view, filters: {} })}>
+            清除全部筛选
+          </button>
+        </div>
+      )}
+
       {/* Row 2: WPS/Excel Formula Bar */}
       <div className="pl-sheet-formulabar">
         <input
@@ -2286,7 +2237,10 @@ export function SpreadsheetViewer({
             if (e.key === 'Enter') {
               e.preventDefault();
               const target = a1ToCoord(nameBoxText);
-              if (target) {
+              if (target && hidden?.[target.row]) {
+                onNotify?.('该行已被筛选隐藏，请先清除筛选');
+              } else if (target && target.row < 1_048_576 && target.col < 16_384) {
+                reveal(target);
                 setActiveCell(target);
                 setSelection({ r1: target.row, c1: target.col, r2: target.row, c2: target.col });
                 if (target.row >= currentSheet.rowCount || target.col >= currentSheet.colCount) {
@@ -2379,16 +2333,20 @@ export function SpreadsheetViewer({
             if (!editingCell) setEditingCell(activeCell);
             setDraftValue(e.target.value);
           }}
+          onBlur={(e) => {
+            if (editingCell && e.relatedTarget !== cellInputRef.current) commitEdit();
+          }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (e.key === 'Enter') {
               e.preventDefault();
               commitEdit(activeCell, draftValue);
-              formulaInputRef.current?.blur();
+              requestAnimationFrame(() => formulaInputRef.current?.blur());
               moveSelectionBy(1, 0, false, false);
             } else if (e.key === 'Escape') {
               e.preventDefault();
               setEditingCell(null);
-              formulaInputRef.current?.blur();
+              requestAnimationFrame(() => formulaInputRef.current?.blur());
             } else if (e.key === 'F4' && draftValue.startsWith('=') && formulaInputRef.current) {
               e.preventDefault();
               const pos = formulaInputRef.current.selectionStart ?? draftValue.length;
@@ -2462,7 +2420,12 @@ export function SpreadsheetViewer({
       )}
 
       {/* Main Editable Spreadsheet Grid */}
-      <div className="pl-sheet-scroll">
+      <div
+        ref={scrollRef}
+        className="pl-sheet-scroll"
+        onScroll={refresh}
+        style={{ overflowAnchor: 'none', overflow: printing ? 'visible' : undefined }}
+      >
         <table className="pl-sheet-grid">
           <colgroup>
             <col style={{ width: 46 }} />
@@ -2501,9 +2464,16 @@ export function SpreadsheetViewer({
                     onContextMenu={(e) => openCellContextMenu(e, 0, c)}
                   >
                     <span>{colIndexToLetter(c)}</span>
+                    {c < size.cols && (
+                      <button type="button" className={`pl-report-column ${view.filters[c] ? 'is-filtered' : ''}`}
+                        title={`筛选 ${colIndexToLetter(c)} 列`}
+                        onClick={(e) => { e.stopPropagation(); openFilter(c); }}>
+                        <Funnel size={12} />
+                      </button>
+                    )}
                     <div
                       className="pl-sheet-col-resizer"
-                      onMouseDown={(e) => startColResize(e, c)}
+                      onMouseDown={(e) => startResize(e, 'col', c)}
                       onDoubleClick={(e) => {
                         e.stopPropagation();
                         autoFitColWidth(c);
@@ -2517,17 +2487,26 @@ export function SpreadsheetViewer({
           </thead>
 
           <tbody>
-            {Array.from({ length: currentSheet.rowCount }, (_, r) => {
+            {renderRows.map(({ index: r, spacer }) => {
+              if (spacer !== undefined) {
+                return (
+                  <tr key={'gap-' + r} aria-hidden="true">
+                    <td colSpan={currentSheet.colCount + 1} style={{ height: spacer, padding: 0 }} />
+                  </tr>
+                );
+              }
               const rowH = currentSheet.rowHeights[r] || DEFAULT_ROW_HEIGHT;
               const isRowSelected = r >= normSel.r1 && r <= normSel.r2;
               const isFrozen = r < currentSheet.frozenRows;
               return (
                 <tr
                   key={r}
+                  data-row={r}
                   style={{ height: rowH }}
                   className={isFrozen ? 'pl-sheet-frozen-row' : undefined}
                 >
                   <td
+                    style={isFrozen ? { top: 26 + offsets[r] } : undefined}
                     className={`pl-sheet-row-header ${isRowSelected ? 'is-selected' : ''}`}
                     onClick={(e) => {
                       if (e.shiftKey) {
@@ -2542,21 +2521,23 @@ export function SpreadsheetViewer({
                     <span>{r + 1}</span>
                     <div
                       className="pl-sheet-row-resizer"
-                      onMouseDown={(e) => startRowResize(e, r)}
+                      onMouseDown={(e) => startResize(e, 'row', r)}
                       title="拖拽调整行高"
                     />
                   </td>
 
                   {Array.from({ length: currentSheet.colCount }, (_, c) => {
-                    const key = cellKey(r, c);
-                    if (mergeLookup.coveredSet.has(key)) return null;
+                    const address = cellKey(r, c);
+                    if (mergeLookup.covered.has(address)) return null;
 
-                    const mergeInfo = mergeLookup.anchorMap.get(key);
+                    const mergeInfo = mergeLookup.anchors.get(address);
+                    const sourceRow = mergeInfo?.row ?? r;
+                    const key = cellKey(sourceRow, c);
                     const cell = currentSheet.cells[key];
                     const fmt = cell?.format;
                     const isEditing = editingCell?.row === r && editingCell?.col === c;
-                    const isActive = activeCell.row === r && activeCell.col === c;
-                    const inSel = isCellInRange(r, c, normSel);
+                    const isActive = activeCell.row === sourceRow && activeCell.col === c;
+                    const inSel = isCellInRange(sourceRow, c, normSel);
                     const inFillPreview = Boolean(
                       fillTargetRange &&
                         isCellInRange(r, c, fillTargetRange) &&
@@ -2579,8 +2560,8 @@ export function SpreadsheetViewer({
                     const isFillHandleHost = isSelBottom && isSelRight && !isEditing;
 
                     const rawVal = cell?.raw ?? '';
-                    const evalVal = cell ? evaluator.getValue(activeSheetIdx, r, c) : null;
-                    const displayText = cell ? evaluator.getDisplayText(activeSheetIdx, r, c) : '';
+                    const evalVal = cell ? evaluator.getValue(activeSheetIdx, sourceRow, c) : null;
+                    const displayText = cell ? evaluator.getDisplayText(activeSheetIdx, sourceRow, c) : '';
                     const isErrorVal =
                       typeof evalVal === 'string' && /^#[A-Z0-9/]+[!?]$/.test(evalVal);
 
@@ -2589,6 +2570,7 @@ export function SpreadsheetViewer({
                       (typeof evalVal === 'number' && !isErrorVal ? 'right' : 'left');
 
                     const tdStyle: React.CSSProperties = {
+                      top: isFrozen ? 26 + offsets[r] : undefined,
                       fontWeight: fmt?.bold ? 700 : undefined,
                       fontStyle: fmt?.italic ? 'italic' : undefined,
                       textDecoration:
@@ -2630,11 +2612,11 @@ export function SpreadsheetViewer({
                         colSpan={mergeInfo?.colSpan}
                         className={classNames}
                         style={tdStyle}
-                        onMouseDown={(e) => handleCellMouseDown(e, r, c)}
-                        onMouseEnter={() => handleCellMouseEnter(r, c)}
-                        onDoubleClick={() => startEditing({ row: r, col: c })}
-                        onContextMenu={(e) => openCellContextMenu(e, r, c)}
-                        title={rawVal.startsWith('=') ? `公式: ${rawVal}` : undefined}
+                        onMouseDown={(e) => handleCellMouseDown(e, sourceRow, c)}
+                        onMouseEnter={() => handleCellMouseEnter(sourceRow, c)}
+                        onDoubleClick={() => startEditing({ row: sourceRow, col: c })}
+                        onContextMenu={(e) => openCellContextMenu(e, sourceRow, c)}
+                        title={cell && isFormulaCell(cell) ? `公式: ${rawVal}` : undefined}
                       >
                         {isEditing ? (
                           <textarea
@@ -2643,11 +2625,11 @@ export function SpreadsheetViewer({
                             value={draftValue}
                             rows={1}
                             onChange={(e) => setDraftValue(e.target.value)}
-                            onBlur={() => {
-                              // Delay blur slightly so clicking another cell during formula editing works
-                              if (!draftValue.startsWith('=')) commitEdit();
+                            onBlur={(e) => {
+                              if (e.relatedTarget !== formulaInputRef.current) commitEdit();
                             }}
                             onKeyDown={(e) => {
+                              if (e.nativeEvent.isComposing) return;
                               if (e.key === 'Enter' && e.altKey) {
                                 // WPS Alt+Enter: newline inside cell
                                 e.preventDefault();
@@ -2677,7 +2659,7 @@ export function SpreadsheetViewer({
                         )}
 
                         {/* Drag-Move Edge Grab Strip on Top of Selection */}
-                        {isSelTop && !isEditing && (
+                        {isSelTop && !isEditing && !hidden && (
                           <div
                             className="pl-sheet-move-edge"
                             onMouseDown={(e) => startMoveSelectionDrag(e, r, c)}
@@ -2686,7 +2668,7 @@ export function SpreadsheetViewer({
                         )}
 
                         {/* Bottom-Right Fill Handle (WPS/Excel Auto-Fill Drag!) */}
-                        {isFillHandleHost && (
+                        {isFillHandleHost && !hidden && (
                           <div
                             className="pl-sheet-fill-handle"
                             onMouseDown={(e) => {
@@ -2719,7 +2701,8 @@ export function SpreadsheetViewer({
             type="button"
             className="pl-sheet-add-btn"
             onClick={addNewSheet}
-            title="新建工作表"
+            disabled={singleSheet}
+            title={singleSheet ? 'CSV / TSV 仅支持单个工作表，请导出 XLSX 后添加' : '新建工作表'}
           >
             <Plus size={13} />
           </button>
@@ -2742,18 +2725,14 @@ export function SpreadsheetViewer({
                 <button
                   type="button"
                   className={`pl-sheet-tab ${idx === activeSheetIdx ? 'is-active' : ''}`}
-                  onClick={() => {
-                    if (editingCell) commitEdit();
-                    setActiveSheetIdx(idx);
-                    setActiveCell({ row: 0, col: 0 });
-                    setSelection({ r1: 0, c1: 0, r2: 0, c2: 0 });
-                  }}
+                  onClick={() => selectSheet(idx)}
                   onDoubleClick={() => {
+                    if (singleSheet) return;
                     setRenamingSheetIdx(idx);
                     setRenameSheetDraft(s.name);
                   }}
                   onContextMenu={(e) => openSheetTabContextMenu(e, idx)}
-                  title="双击重命名，右键可复制或删除工作表"
+                  title={singleSheet ? 'CSV / TSV 仅支持一个工作表' : '双击重命名，右键可复制或删除工作表'}
                 >
                   {s.name}
                 </button>
@@ -2781,14 +2760,38 @@ export function SpreadsheetViewer({
         </div>
       </div>
 
+      {report && (
+        <ReportDialog action={report} sheet={currentSheet} view={view} size={size} display={display} encoding={textEncoding}
+          selected={normSel} activeCol={activeCell.col} onView={changeView}
+          onClose={() => setReport(null)} onSort={sortByColumn}
+          source={() => !initialSheets && textContent !== undefined ? textContent :
+            serializeSheetToDelimited({ sheets: liveSheets }, activeSheetIdx, extension === 'tsv' ? '\t' : ',')}
+          onImport={(sheet, header) => {
+            if (sheet && hidden) {
+              setReport(null);
+              onNotify?.('请先清除筛选，再重新分列');
+              return;
+            }
+            changeView({ header, filters: sheet ? {} : view.filters });
+            if (!sheet) return;
+            commitSnapshot([{ ...sheet, id: currentSheet.id, name: currentSheet.name }], 0);
+            setActiveCell({ row: 0, col: 0 });
+            setSelection({ r1: 0, c1: 0, r2: 0, c2: 0 });
+            revealCell({ row: 0, col: 0 });
+          }}
+        />
+      )}
+
       {/* Right-click Context Menu */}
-      <ContextMenu
-        open={contextMenu.open}
-        x={contextMenu.x}
-        y={contextMenu.y}
-        items={contextMenu.items}
-        onClose={() => setContextMenu((prev) => ({ ...prev, open: false }))}
-      />
+      {contextMenu && (
+        <ContextMenu
+          open
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={contextMenu.kind === 'cell' ? cellMenuItems(contextMenu) : sheetMenuItems(contextMenu.index)}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </div>
   );
 }

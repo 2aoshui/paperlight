@@ -38,7 +38,10 @@ function MathInlineComponent({ node, updateAttributes }: NodeViewProps) {
           ref={inputRef}
           className="pl-math-inline-input"
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            updateAttributes({ latex: e.target.value });
+          }}
           onBlur={commit}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === 'Escape') {
@@ -81,8 +84,9 @@ export const MathInlineExtension = Node.create({
     return [{ tag: 'span[data-type="math-inline"]' }];
   },
 
-  renderHTML({ HTMLAttributes }) {
-    return ['span', mergeAttributes(HTMLAttributes, { 'data-type': 'math-inline' })];
+  renderHTML({ HTMLAttributes, node }) {
+    // Text keeps spaces and formatting around the atom intact in HTML converters.
+    return ['span', mergeAttributes(HTMLAttributes, { 'data-type': 'math-inline' }), node.attrs.latex];
   },
 
   addNodeView() {

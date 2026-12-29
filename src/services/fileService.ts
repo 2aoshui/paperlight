@@ -20,8 +20,69 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
 }
 
-function createDocId(name: string, path?: string): string {
-  return path ? `path:${path}` : `mem:${name}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`;
+function createDocId(name: string): string {
+  return `mem:${name}:${crypto.randomUUID()}`;
+}
+
+export function pathKey(path: string): string {
+  return /^[a-z]:[\\/]|^\\\\/i.test(path) ? path.replaceAll('/', '\\').toLowerCase() : path;
+}
+
+async function fileVersion(path: string) {
+  const { lstat } = await import('@tauri-apps/plugin-fs');
+  const info = await lstat(path);
+  return { info, version: [info.mtime?.getTime(), info.size, info.ino].join(':') };
+}
+
+// Older Chinese reports often arrive in GBK. Build the reverse map only
+// for these documents and require a byte-for-byte round trip on import.
+let gbk: Map<string, number> | undefined;
+export function encodeText(value: string, encoding?: PaperlightDocument['textEncoding']) {
+  if (encoding !== 'gbk') return new TextEncoder().encode(value);
+  if (!gbk) {
+    gbk = new Map([['€', 128]]);
+    const decoder = new TextDecoder('gbk');
+    const pair = new Uint8Array(2);
+    for (let hi = 129; hi <= 254; hi++) {
+      pair[0] = hi;
+      for (let lo = 64; lo <= 254; lo++) {
+        if (lo === 127) continue;
+        pair[1] = lo;
+        const char = decoder.decode(pair);
+        if (char.length === 1 && char !== '�' && !gbk.has(char)) gbk.set(char, hi * 256 + lo);
+      }
+    }
+  }
+  const out = new Uint8Array(value.length * 2);
+  let index = 0;
+  for (const ch of value) {
+    const code = ch.charCodeAt(0) < 128 ? ch.charCodeAt(0) : gbk.get(ch);
+    if (code === undefined) throw new Error('新内容包含 GBK 无法表示的字符，请另存为 UTF-8 副本');
+    if (code > 255) out[index++] = code >> 8;
+    out[index++] = code & 255;
+  }
+  return out.subarray(0, index);
+}
+
+function decodeText(bytes: Uint8Array, report = false) {
+  try {
+    return {
+      textContent: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+      textEncoding: 'utf-8' as const,
+      utf8Bom: bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf,
+    };
+  } catch {
+    if (report) {
+      try {
+        const textContent = new TextDecoder('gbk', { fatal: true }).decode(bytes);
+        const check = encodeText(textContent, 'gbk');
+        if (check.length === bytes.length && bytes.every((value, i) => value === check[i])) {
+          return { textContent, textEncoding: 'gbk' as const };
+        }
+      } catch { /* Report the unsupported encoding below. */ }
+    }
+    throw new Error('无法按 UTF-8 无损读取文件，请先转换编码并另存副本');
+  }
 }
 
 /**
@@ -86,33 +147,26 @@ export async function openLocalFolder(): Promise<{
 }
 
 export async function readTauriFileByPath(filePath: string): Promise<PaperlightDocument> {
-  const { readFile, readTextFile } = await import('@tauri-apps/plugin-fs');
+  const { readFile } = await import('@tauri-apps/plugin-fs');
   const name = filePath.split(/[\\/]/).pop() || filePath;
   const ext = getFileExtension(name);
   const format = detectDocumentFormat(name);
 
-  if (isBinaryFormat(format, ext)) {
-    const bytes = await readFile(filePath);
-    return {
-      id: createDocId(name, filePath),
-      name,
-      path: filePath,
-      extension: ext,
-      format,
-      binaryContent: new Uint8Array(bytes),
-      isDirty: false,
-      lastModified: Date.now(),
-    };
+  const binary = isBinaryFormat(format, ext);
+  const editable = !binary || format === 'spreadsheet';
+  const version = editable ? (await fileVersion(filePath)).version : undefined;
+  const bytes = await readFile(filePath);
+  if (editable && version !== (await fileVersion(filePath)).version) {
+    throw new Error('读取期间文件已被其他程序修改，请重新打开');
   }
-
-  const text = await readTextFile(filePath);
   return {
-    id: createDocId(name, filePath),
+    id: createDocId(name),
     name,
     path: filePath,
     extension: ext,
     format,
-    textContent: text,
+    ...(binary ? { binaryContent: bytes } : decodeText(bytes, format === 'spreadsheet')),
+    diskVersion: version,
     isDirty: false,
     lastModified: Date.now(),
   };
@@ -138,13 +192,13 @@ export async function readBrowserFile(file: File): Promise<PaperlightDocument> {
     };
   }
 
-  const text = await file.text();
+  const text = decodeText(new Uint8Array(await file.arrayBuffer()), format === 'spreadsheet');
   return {
     id: createDocId(file.name),
     name: file.name,
     extension: ext,
     format,
-    textContent: text,
+    ...text,
     isDirty: false,
     lastModified: file.lastModified || Date.now(),
   };
@@ -173,14 +227,25 @@ export async function readTauriDirByPath(dirPath: string): Promise<{
   return { rootName, rootPath: dirPath, entries };
 }
 
+export function assertCompatibleExtension(source: string, target: string) {
+  if (getFileExtension(source) === getFileExtension(target)) return;
+  if ([source, target].some((name) => {
+    const format = detectDocumentFormat(name);
+    return format === 'spreadsheet' || isBinaryFormat(format, getFileExtension(name));
+  })) {
+    throw new Error(`重命名和保存不会转换文件格式，请保留 .${getFileExtension(source)} 扩展名`);
+  }
+}
+
 export async function renameLocalFile(oldPath: string, newName: string): Promise<string> {
-  const { rename } = await import('@tauri-apps/plugin-fs');
+  const { rename, exists } = await import('@tauri-apps/plugin-fs');
   const cleanName = newName.trim().replace(/[\\/]/g, '');
   if (!cleanName) throw new Error('文件名不能为空');
   const sepIdx = Math.max(oldPath.lastIndexOf('/'), oldPath.lastIndexOf('\\'));
   const dir = sepIdx >= 0 ? oldPath.slice(0, sepIdx + 1) : '';
   const newPath = `${dir}${cleanName}`;
   if (newPath !== oldPath) {
+    if (await exists(newPath)) throw new Error('已存在同名文件，请选择其他名称');
     await rename(oldPath, newPath);
   }
   return newPath;
@@ -192,24 +257,30 @@ export async function renameLocalFile(oldPath: string, newName: string): Promise
  */
 export async function saveDocumentFile(
   doc: PaperlightDocument,
-  overrideContent?: { text?: string; binary?: Uint8Array; filename?: string; forceDialog?: boolean }
-): Promise<{ savedPath?: string; savedName: string }> {
+  overrideContent?: {
+    text?: string; binary?: Uint8Array; filename?: string; forceDialog?: boolean;
+    requireCopy?: boolean; isOpenElsewhere?: (path: string) => boolean;
+  }
+): Promise<{ savedPath?: string; savedName: string; diskVersion?: string; savedMarkdown?: string }> {
   const filename = overrideContent?.filename || doc.name;
-  const text = overrideContent?.text ?? doc.textContent;
+  const content = overrideContent?.text ?? doc.textContent ?? '';
+  const bom = doc.utf8Bom ? '\uFEFF' : '';
   const binary = overrideContent?.binary ?? doc.binaryContent;
 
   if (isTauriRuntime()) {
-    const [{ save }, { writeFile, writeTextFile }] = await Promise.all([
+    const [{ save }, fs] = await Promise.all([
       import('@tauri-apps/plugin-dialog'),
       import('@tauri-apps/plugin-fs'),
     ]);
+    const { exists, writeFile, rename, remove } = fs;
 
     let targetPath =
-      overrideContent?.forceDialog || overrideContent?.filename ? undefined : doc.path;
+      overrideContent?.forceDialog || overrideContent?.filename || overrideContent?.requireCopy ? undefined : doc.path;
     if (!targetPath) {
       const picked = await save({
-        defaultPath: doc.path || filename,
-        title: overrideContent?.forceDialog ? '另存为 — Paperlight' : '保存文档 — Paperlight',
+        defaultPath: overrideContent?.filename || doc.path || filename,
+        title: overrideContent?.requireCopy ? '保留原工作簿，另存 XLSX 副本' :
+          overrideContent?.forceDialog ? '另存为 — Paperlight' : '保存文档 — Paperlight',
       });
       if (!picked) {
         throw new Error('CANCELLED');
@@ -217,19 +288,45 @@ export async function saveDocumentFile(
       targetPath = picked;
     }
 
-    if (binary) {
-      await writeFile(targetPath, binary);
-    } else {
-      await writeTextFile(targetPath, text ?? '');
+    const sameFile = doc.path && pathKey(targetPath) === pathKey(doc.path);
+    if (sameFile && overrideContent?.requireCopy) throw new Error('请另选文件名，保留原工作簿');
+    if (overrideContent?.isOpenElsewhere?.(targetPath)) throw new Error('目标已在其他标签中打开');
+    assertCompatibleExtension(filename, targetPath);
+    const existing = await exists(targetPath) ? await fileVersion(targetPath) : undefined;
+    if (sameFile && (!existing || !doc.diskVersion || existing.version !== doc.diskVersion)) {
+      throw new Error('磁盘文件已改变或被移动，请另存副本或重新加载');
+    }
+    if (existing && (existing.info.readonly || existing.info.isSymlink || !existing.info.isFile)) {
+      throw new Error('无法安全替换此文件，请另存副本');
+    }
+    const temp = targetPath + '.paperlight-' + crypto.randomUUID() + '.tmp';
+    let savedMarkdown: string | undefined;
+    if (!binary && doc.format === 'markdown' && (!sameFile || /data:image\//i.test(content))) {
+      const { saveMarkdownImages } = await import('../utils/markdownImages.ts');
+      savedMarkdown = await saveMarkdownImages(content, sameFile ? targetPath : doc.path, targetPath, fs);
+    }
+    const text = bom + (savedMarkdown ?? content);
+    const data = binary ?? encodeText(text, doc.textEncoding);
+    try {
+      const mode = existing?.info.mode;
+      await writeFile(temp, data, { createNew: true, mode: mode == null ? undefined : mode & 0o777 });
+      const current = await exists(targetPath) ? await fileVersion(targetPath) : undefined;
+      if (current?.version !== existing?.version || overrideContent?.isOpenElsewhere?.(targetPath)) {
+        throw new Error('保存期间目标文件发生变化，请另存副本');
+      }
+      await rename(temp, targetPath);
+    } catch (err) {
+      await remove(temp).catch(() => {});
+      throw err;
     }
     const savedName = targetPath.split(/[\\/]/).pop() || filename;
-    return { savedPath: targetPath, savedName };
+    return { savedPath: targetPath, savedName, savedMarkdown, diskVersion: (await fileVersion(targetPath)).version };
   }
 
   // Web download fallback
   const blob = binary
     ? new Blob([new Uint8Array(binary)], { type: 'application/octet-stream' })
-    : new Blob([text ?? ''], { type: 'text/plain;charset=utf-8' });
+    : new Blob([bom, content], { type: 'text/plain;charset=utf-8' });
 
   triggerBlobDownload(blob, filename);
   return { savedName: filename };

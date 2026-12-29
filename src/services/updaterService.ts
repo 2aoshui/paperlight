@@ -1,6 +1,6 @@
 import { isTauriRuntime } from './fileService';
 
-export const APP_VERSION = '0.4.4';
+export const APP_VERSION = '0.5.0';
 export const RELEASES_URL = 'https://github.com/2aoshui/paperlight/releases';
 
 export interface UpdateProgress {
@@ -16,7 +16,8 @@ export interface AppUpdateCheckResult {
   releaseNotes?: string;
   pubDate?: string;
   isWebMode: boolean;
-  downloadAndInstall?: (onProgress: (progress: UpdateProgress) => void) => Promise<void>;
+  download?: (onProgress: (progress: UpdateProgress) => void) => Promise<void>;
+  install?: () => Promise<void>;
 }
 
 export async function getCurrentAppVersion(): Promise<string> {
@@ -60,11 +61,11 @@ export async function checkForAppUpdate(): Promise<AppUpdateCheckResult> {
     releaseNotes: update.body || '包含体验优化与问题修复。',
     pubDate: update.date,
     isWebMode: false,
-    downloadAndInstall: async (onProgress) => {
+    download: async (onProgress) => {
       let downloaded = 0;
       let total = 0;
 
-      await update.downloadAndInstall((event) => {
+      await update.download((event) => {
         if (event.event === 'Started') {
           total = event.data.contentLength || 0;
           downloaded = 0;
@@ -77,7 +78,9 @@ export async function checkForAppUpdate(): Promise<AppUpdateCheckResult> {
           onProgress({ downloaded: total || downloaded, total: total || downloaded, percent: 100 });
         }
       });
-
+    },
+    install: async () => {
+      await update.install();
       const { relaunch } = await import('@tauri-apps/plugin-process');
       await relaunch();
     },

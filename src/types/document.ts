@@ -12,6 +12,7 @@ export type DocumentFormat =
   | 'text';
 
 export type { ThemeId } from '../themes';
+import type { SheetModel } from '../components/viewers/spreadsheet/types';
 
 export type FontFamilyMode = 'sans' | 'serif' | 'mono';
 
@@ -43,12 +44,25 @@ export interface PaperlightDocument {
   format: DocumentFormat;
   /** Text content for text-based formats */
   textContent?: string;
+  /** Preserve the input byte-order mark without exposing it to parsers. */
+  utf8Bom?: boolean;
+  textEncoding?: 'utf-8' | 'gbk';
   /** Original bytes for word-processing documents, PDF, presentations, spreadsheets and EPUB. */
   binaryContent?: Uint8Array;
+  /** The committed or currently edited workbook, retained independently of the visible tab. */
+  sheets?: SheetModel[];
+  revision?: number;
+  /** Recreate the editor when the user explicitly reloads a file. */
+  generation?: number;
+  diskVersion?: string;
+  /** Only workbooks produced in this session may be rewritten in place. */
+  ownWorkbook?: boolean;
+  pendingRead?: boolean;
   /** Whether the document has unsaved edits */
   isDirty: boolean;
   /** Whether this is a built-in sample document */
   isSample?: boolean;
+  sampleId?: string;
   /** Last modified timestamp */
   lastModified: number;
   /** Optional browser FileSystemFileHandle for direct saving in supported browsers */

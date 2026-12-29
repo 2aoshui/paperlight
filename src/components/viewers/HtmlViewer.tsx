@@ -5,6 +5,8 @@ import { computeTextStats } from '../../utils/formatDetector';
 import { CodeEditor } from './CodeEditor';
 
 interface HtmlViewerProps {
+  readingKey?: string;
+  findRequest?: { nonce: number; query?: string; replace?: boolean } | null;
   content: string;
   onChange: (next: string) => void;
   onOutlineChange: (outline: OutlineItem[]) => void;
@@ -12,6 +14,7 @@ interface HtmlViewerProps {
 }
 
 export function HtmlViewer({
+  readingKey, findRequest,
   content,
   onChange,
   onOutlineChange,
@@ -28,6 +31,12 @@ export function HtmlViewer({
     });
     onOutlineChange([]);
   }, [content, onOutlineChange, onStatsChange]);
+
+  const [lastFind, setLastFind] = useState(findRequest?.nonce);
+  if (lastFind !== findRequest?.nonce) {
+    setLastFind(findRequest?.nonce);
+    if (findRequest && mode === 'preview') setMode('split');
+  }
 
   return (
     <div className="pl-viewer-container">
@@ -66,7 +75,7 @@ export function HtmlViewer({
       <div className="pl-html-split">
         {(mode === 'code' || mode === 'split') && (
           <div className="pl-html-pane">
-            <CodeEditor value={content} extension="html" onChange={onChange} />
+            <CodeEditor readingKey={readingKey} findRequest={findRequest} value={content} extension="html" onChange={onChange} />
           </div>
         )}
         {(mode === 'preview' || mode === 'split') && (

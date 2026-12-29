@@ -1,3 +1,5 @@
+import type { CellObject } from 'xlsx';
+
 export type CellNumberFormat =
   | 'general'
   | 'number'
@@ -30,9 +32,27 @@ export interface CellFormat {
 }
 
 export interface CellData {
-  /** Raw user string; formulas start with '=' */
+  /** Raw user string. Imported text beginning with "=" is still text. */
   raw: string;
   format?: CellFormat;
+  /** Immutable source fields shared between undo snapshots. */
+  source?: Readonly<{
+    raw: string;
+    xlsx?: Readonly<Pick<CellObject, 't' | 'v' | 'f' | 'c' | 'l' | 'z' | 'w'>>;
+    numFmt?: CellNumberFormat;
+    csvToken?: string;
+  }>;
+}
+
+export function isFormulaCell(cell: CellData): boolean {
+  return cell.raw.startsWith('=') && (cell.source?.raw !== cell.raw || !!cell.source.xlsx?.f);
+}
+
+export interface DelimitedLayout {
+  format: ',' | '\t';
+  delimiter: string;
+  prefix: string;
+  rows: ReadonlyArray<{ width: number; ending: string }>;
 }
 
 export interface CellCoord {
@@ -57,6 +77,8 @@ export interface SheetModel {
   rowHeights: Record<number, number>;
   merges: CellRange[];
   frozenRows: number;
+  autoFilter?: string;
+  delimited?: DelimitedLayout;
 }
 
 export interface WorkbookModel {
@@ -73,8 +95,8 @@ export function cellKey(row: number, col: number): string {
 }
 
 export function parseCellKey(key: string): CellCoord {
-  const [r, c] = key.split(',').map(Number);
-  return { row: r, col: c };
+  const split = key.indexOf(',');
+  return { row: Number(key.slice(0, split)), col: Number(key.slice(split + 1)) };
 }
 
 export function colIndexToLetter(col: number): string {
@@ -134,7 +156,7 @@ export function isCellInRange(row: number, col: number, range: CellRange): boole
 export function cloneCellData(cell?: CellData): CellData | undefined {
   if (!cell) return undefined;
   return {
-    raw: cell.raw,
+    ...cell,
     format: cell.format
       ? {
           ...cell.format,

@@ -1190,6 +1190,23 @@ body.pl-is-tab-dragging * {
 }
 
 /* Command Palette Modal */
+.pl-unsaved-dialog {
+  margin: auto;
+  width: min(440px, 92vw);
+  padding: 22px;
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  box-shadow: var(--shadow-md);
+}
+.pl-unsaved-dialog::backdrop { background: rgb(0 0 0 / 35%); }
+.pl-unsaved-dialog h2 { font-size: 16px; margin: 0 0 12px; }
+.pl-unsaved-dialog ul { padding-left: 18px; max-height: 30vh; overflow: auto; overflow-wrap: anywhere; }
+.pl-unsaved-dialog p { margin: 14px 0 20px; color: var(--text-secondary); }
+.pl-unsaved-dialog > div { display: flex; gap: 8px; justify-content: flex-end; }
+.pl-unsaved-dialog > div > :first-child { margin-right: auto; color: var(--status-danger); }
+
 .pl-modal-backdrop {
   position: fixed;
   inset: 0;

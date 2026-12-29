@@ -5,6 +5,8 @@ import { computeTextStats } from '../../utils/formatDetector';
 import { CodeEditor, type CodeEditorHandle } from './CodeEditor';
 
 interface TextCodeViewerProps {
+  readingKey?: string;
+  findRequest?: { nonce: number; query?: string; replace?: boolean } | null;
   extension: string;
   content: string;
   onChange: (next: string) => void;
@@ -14,6 +16,7 @@ interface TextCodeViewerProps {
 }
 
 export function TextCodeViewer({
+  readingKey, findRequest,
   extension,
   content,
   onChange,
@@ -75,7 +78,7 @@ export function TextCodeViewer({
         </div>
       </div>
 
-      <CodeEditor
+      <CodeEditor readingKey={readingKey} findRequest={findRequest}
         ref={editorRef}
         value={content}
         extension={extension}

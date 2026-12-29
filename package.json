@@ -1,7 +1,7 @@
 {
   "name": "paperlight",
   "private": true,
-  "version": "0.4.4",
+  "version": "0.5.0",
   "description": "Paperlight (轻笺) — Lightweight, free, open-source multi-format local document reader & WYSIWYG editor",
   "license": "MIT",
   "type": "module",
@@ -13,7 +13,9 @@
     "test": "node --test tests/*.test.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test:ui": "npm run build && node --test --test-concurrency=1 tests/ui/*.test.mjs",
+    "test:desktop": "powershell.exe -NoProfile -File tests/desktop/windows.ps1"
   },
   "dependencies": {
     "@codemirror/lang-cpp": "^6.0.3",
@@ -35,6 +37,7 @@
     "@tauri-apps/plugin-fs": "^2.8.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
+    "@tiptap/core": "^3.35.3",
     "@tiptap/extension-code-block-lowlight": "^3.35.3",
     "@tiptap/extension-highlight": "^3.35.3",
     "@tiptap/extension-image": "^3.35.3",
@@ -55,6 +58,7 @@
     "dompurify": "^3.5.2",
     "highlight.js": "^11.13.0",
     "js-yaml": "^5.6.1",
+    "jsonc-parser": "^3.3.1",
     "jszip": "^3.10.2",
     "katex": "^0.19.1",
     "lowlight": "^3.3.0",
@@ -66,9 +70,11 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "turndown": "^7.2.5",
-    "xlsx": "^0.18.5"
+    "xlsx": "^0.18.5",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@mixmark-io/domino": "2.3.0",
     "@resvg/resvg-js": "^2.6.2",
     "@tauri-apps/cli": "^2.13.1",
     "@types/js-yaml": "^4.0.9",
@@ -79,6 +85,7 @@
     "@types/turndown": "^5.0.6",
     "@vitejs/plugin-react": "^6.3.1",
     "oxlint": "^1.98.0",
+    "playwright": "1.61.0",
     "typescript": "~7.1.2",
     "vite": "^8.4.5"
   }

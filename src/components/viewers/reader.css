@@ -1,0 +1,71 @@
+.pl-reader-find {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  flex: none;
+}
+.pl-reader-find input, .pl-reader-jump {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  padding: 5px 9px;
+  min-width: 0;
+  height: 28px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.pl-reader-find input { width: min(310px, 50%); }
+.pl-reader-jump { width: 92px; }
+.pl-reader-count { font-size: 12px; flex: 1; font-variant-numeric: tabular-nums; }
+::highlight(pl-reader-hit) { background: rgb(255 216 30 / 45%); }
+::highlight(pl-reader-current) { background: rgb(255 136 25 / 72%); }
+.pl-reader-mark { position: absolute; background: rgb(255 216 30 / 45%); pointer-events: none; }
+.pl-reader-mark.is-current { background: rgb(255 136 25 / 72%); }
+.pl-reader-epub .pl-prose { position: relative; user-select: text; }
+
+.pl-reader-pdf .pl-pdf-canvas-area { align-items: flex-start; }
+.pl-reader-pdf .pl-pdf-page-wrap { margin-inline: auto; }
+.pl-reader-pdf .pl-pdf-page-label { user-select: none; }
+.pl-reader-pdf .pl-pdf-page-wrap canvas { user-select: none; }
+
+/* PDF.js TextLayer emits per-run CSS variables. Use the same coordinate
+   space as the canvas, independent of its high-DPI backing resolution. */
+.pl-reader-pdf .textLayer {
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --min-font-size: 1;
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  transform-origin: 0 0;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  word-spacing: normal;
+  forced-color-adjust: none;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  user-select: text;
+}
+.pl-reader-pdf .textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.pl-reader-pdf .textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.pl-reader-pdf .textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.pl-reader-pdf .textLayer :is(span, br) {
+  position: absolute;
+  transform-origin: 0 0;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  user-select: text;
+  font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height, 0px));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+.pl-reader-pdf .textLayer .markedContent { display: contents; }
+.pl-reader-pdf .textLayer ::selection { color: transparent; background: rgb(0 104 229 / 32%); }
+@media print {
+  .pl-reader-find, .pl-reader-mark { display: none !important; }
+}

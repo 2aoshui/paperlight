@@ -2,11 +2,13 @@ import {
   cellKey,
   cloneCellData,
   colIndexToLetter,
+  isFormulaCell,
   letterToColIndex,
   type CellData,
   type CellNumberFormat,
   type SheetModel,
-} from './types';
+} from './types.ts';
+export { adjustStructureReferences } from './structure.ts';
 
 export type EvalScalar = number | string | boolean | null;
 
@@ -68,8 +70,8 @@ class FormulaError extends Error {
   }
 }
 
-function isErrorString(v: EvalScalar): v is string {
-  return typeof v === 'string' && /^#[A-Z0-9/]+[!?]$/.test(v);
+function isErrorString(v: EvalScalar): v is `#${string}` {
+  return typeof v === 'string' && /^#(?:N\/A|[A-Z0-9/]+[!?])$/.test(v);
 }
 
 export function parseRawScalar(raw: string): EvalScalar {
@@ -175,6 +177,7 @@ function matchCriteria(val: EvalScalar, criteria: EvalScalar): boolean {
 
 type TokenType =
   | 'number'
+  | 'error'
   | 'string'
   | 'ident'
   | 'cell'
@@ -200,6 +203,14 @@ function tokenize(expr: string): Token[] {
     const ch = expr[i];
     if (/\s/.test(ch)) {
       i++;
+      continue;
+    }
+
+    if (ch === '#') {
+      const error = expr.slice(i).match(/^#(?:N\/A|[A-Z0-9/]+[!?])/i)?.[0];
+      if (!error) throw new FormulaError('#VALUE!');
+      tokens.push({ type: 'error', value: error.toUpperCase() });
+      i += error.length;
       continue;
     }
 
@@ -371,8 +382,13 @@ export function createWorkbookEvaluator(sheets: SheetModel[]): SheetEvaluator {
       return null;
     }
 
-    if (!cell.raw.startsWith('=')) {
-      const val = parseRawScalar(cell.raw);
+    if (!isFormulaCell(cell)) {
+      const original = cell.source?.raw === cell.raw ? cell.source.xlsx : undefined;
+      let val: EvalScalar;
+      if (original?.t === 'n' && typeof original.v === 'number') val = original.v;
+      else if (original?.t === 's' || /^[-+]?(?:0\d+|\d{16,})$/.test(cell.raw)) val = cell.raw;
+      else if (original?.t === 'e') val = original.w || '#ERROR!';
+      else val = parseRawScalar(cell.raw);
       cache.set(ck, val);
       return val;
     }
@@ -581,19 +597,11 @@ export function createWorkbookEvaluator(sheets: SheetModel[]): SheetEvaluator {
         const hi = Math.floor(toNumber(asScalar(args[1] ?? 100)));
         return Math.floor(Math.random() * (hi - lo + 1)) + lo;
       }
-      case 'IF': {
-        const cond = toBool(asScalar(args[0] ?? false));
-        return cond ? asScalar(args[1] ?? true) : asScalar(args[2] ?? false);
-      }
       case 'IFS': {
         for (let i = 0; i + 1 < args.length; i += 2) {
           if (toBool(asScalar(args[i]))) return asScalar(args[i + 1]);
         }
         throw new FormulaError('#N/A');
-      }
-      case 'IFERROR': {
-        const v = asScalar(args[0] ?? null);
-        return isErrorString(v) ? asScalar(args[1] ?? '') : v;
       }
       case 'AND':
         return args.flatMap(flattenArg).every((v) => v === null || toBool(v));
@@ -615,47 +623,37 @@ export function createWorkbookEvaluator(sheets: SheetModel[]): SheetEvaluator {
         const v = asScalar(args[0] ?? null);
         return typeof v === 'string' && !isErrorString(v);
       }
-      case 'ISERROR':
-        return isErrorString(asScalar(args[0] ?? null));
-      case 'VLOOKUP': {
-        if (args.length < 3) throw new FormulaError('#VALUE!');
-        const lookup = asScalar(args[0]);
-        const table = args[1];
-        const colIdx = toNumber(asScalar(args[2]));
-        const approx = args[3] !== undefined ? toBool(asScalar(args[3])) : true;
-        if (!table || typeof table !== 'object' || !('kind' in table)) throw new FormulaError('#REF!');
-        if (colIdx < 1 || colIdx > (table.rows[0]?.length || 0)) throw new FormulaError('#REF!');
-        for (const r of table.rows) {
-          const first = r[0];
-          if (!approx) {
-            if (toStr(first).toLowerCase() === toStr(lookup).toLowerCase()) {
-              return r[colIdx - 1] ?? null;
-            }
-          } else {
-            if (typeof first === 'number' && typeof lookup === 'number' && first === lookup) {
-              return r[colIdx - 1] ?? null;
-            }
-            if (toStr(first).toLowerCase() === toStr(lookup).toLowerCase()) {
-              return r[colIdx - 1] ?? null;
-            }
-          }
-        }
-        throw new FormulaError('#N/A');
-      }
+      case 'VLOOKUP':
       case 'HLOOKUP': {
         if (args.length < 3) throw new FormulaError('#VALUE!');
         const lookup = asScalar(args[0]);
         const table = args[1];
-        const rowIdx = toNumber(asScalar(args[2]));
+        const index = Math.trunc(toNumber(asScalar(args[2]))) - 1;
+        const approx = args[3] !== undefined ? toBool(asScalar(args[3])) : true;
         if (!table || typeof table !== 'object' || !('kind' in table)) throw new FormulaError('#REF!');
-        if (rowIdx < 1 || rowIdx > table.rows.length) throw new FormulaError('#REF!');
-        const topRow = table.rows[0] || [];
-        for (let c = 0; c < topRow.length; c++) {
-          if (toStr(topRow[c]).toLowerCase() === toStr(lookup).toLowerCase()) {
-            return table.rows[rowIdx - 1]?.[c] ?? null;
+        const vertical = fn === 'VLOOKUP';
+        const height = table.rows.length;
+        const width = table.rows[0]?.length || 0;
+        if (index < 0 || index >= (vertical ? width : height)) throw new FormulaError('#REF!');
+        let match = -1;
+        for (let i = 0; i < (vertical ? height : width); i++) {
+          const first = vertical ? table.rows[i][0] : table.rows[0][i];
+          if (!approx) {
+            if (toStr(first).toLowerCase() === toStr(lookup).toLowerCase()) {
+              match = i;
+              break;
+            }
+            continue;
           }
+          // Approximate lookup uses the last key <= the target in an ascending table.
+          if (first == null || typeof first !== typeof lookup || isErrorString(first)) continue;
+          if (typeof first === 'number' && typeof lookup === 'number'
+            ? first > lookup
+            : toStr(first).toLowerCase() > toStr(lookup).toLowerCase()) break;
+          match = i;
         }
-        throw new FormulaError('#N/A');
+        if (match < 0) throw new FormulaError('#N/A');
+        return (vertical ? table.rows[match][index] : table.rows[index][match]) ?? null;
       }
       case 'INDEX': {
         const arr = args[0];
@@ -921,9 +919,51 @@ export function createWorkbookEvaluator(sheets: SheetModel[]): SheetEvaluator {
       return val;
     };
 
+    // Locate arguments before evaluating them. An inactive IF branch must never
+    // visit referenced cells, run volatile functions or propagate a calculation error.
+    const parseConditional = (name: string): EvalScalar => {
+      const spans: Array<[number, number]> = [];
+      let start = pos;
+      let depth = 0;
+      while (peek().type !== 'eof') {
+        const type = consume().type;
+        if (depth === 0 && (type === 'comma' || type === 'rparen')) {
+          spans.push([start, pos - 1]);
+          start = pos;
+          if (type === 'rparen') break;
+        } else if (type === 'lparen') depth++;
+        else if (type === 'rparen') depth--;
+      }
+      const resume = pos;
+      const read = (index: number, fallback: EvalScalar): EvalScalar => {
+        if (!spans[index]) return fallback;
+        const [from, end] = spans[index];
+        if (from === end) return 0;
+        pos = from;
+        try {
+          const value = asScalar(parseComparison());
+          if (pos !== end) throw new FormulaError('#VALUE!');
+          return value;
+        } finally {
+          pos = resume;
+        }
+      };
+      if (name === 'IF') return toBool(read(0, false)) ? read(1, true) : read(2, false);
+      let value: EvalScalar;
+      try {
+        value = read(0, null);
+      } catch (err) {
+        if (!(err instanceof FormulaError)) throw err;
+        value = err.code;
+      }
+      if (name === 'ISERROR') return isErrorString(value);
+      return isErrorString(value) ? read(1, '') : value;
+    };
+
     const parsePrimary = (): EvalArg => {
       const tok = peek();
 
+      if (tok.type === 'error') throw new FormulaError(tok.value);
       if (tok.type === 'number') {
         consume();
         return Number(tok.value);
@@ -980,25 +1020,13 @@ export function createWorkbookEvaluator(sheets: SheetModel[]): SheetEvaluator {
           consume();
           const fnArgs: EvalArg[] = [];
           const upper = name.toUpperCase();
+          if (upper === 'IF' || upper === 'IFERROR' || upper === 'ISERROR') {
+            return parseConditional(upper);
+          }
 
           if (peek().type !== 'rparen') {
             while (true) {
-              // Special short-circuit for IFERROR so inner errors don't abort outer call
-              if (upper === 'IFERROR' && fnArgs.length === 0) {
-                try {
-                  fnArgs.push(parseComparison());
-                } catch (err) {
-                  fnArgs.push(err instanceof FormulaError ? err.code : '#ERROR!');
-                }
-              } else if (upper === 'ISERROR' && fnArgs.length === 0) {
-                try {
-                  fnArgs.push(parseComparison());
-                } catch (err) {
-                  fnArgs.push(err instanceof FormulaError ? err.code : '#ERROR!');
-                }
-              } else {
-                fnArgs.push(parseComparison());
-              }
+              fnArgs.push(parseComparison());
               if (peek().type === 'comma') {
                 consume();
               } else {
@@ -1028,6 +1056,10 @@ export function createWorkbookEvaluator(sheets: SheetModel[]): SheetEvaluator {
       const sheet = sheets[sheetIndex];
       const cell = sheet?.cells[cellKey(row, col)];
       if (!cell || cell.raw === '') return '';
+      if (sheet.delimited && !isFormulaCell(cell) && !cell.format?.numFmt) return cell.raw;
+      const source = cell.source;
+      if (source?.raw === cell.raw && source.xlsx?.w && !source.xlsx.f
+        && source.numFmt === cell.format?.numFmt && source.xlsx.z !== 'General') return source.xlsx.w;
       const val = evaluateCell(sheetIndex, row, col);
       return formatDisplayValue(val, cell.format?.numFmt, cell.raw);
     },
@@ -1166,7 +1198,7 @@ export function generateAutoFillSequence(
     }
 
     // 1. Formula: shift relative references by exact step offset
-    if (cloned.raw.startsWith('=')) {
+    if (isFormulaCell(cloned)) {
       const deltaSteps = i + srcLen - srcIdx;
       cloned.raw = shiftFormulaReferences(
         cloned.raw,

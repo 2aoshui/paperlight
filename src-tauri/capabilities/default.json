@@ -9,6 +9,7 @@
     "core:window:allow-unminimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
+    "core:window:allow-destroy",
     "core:window:allow-start-dragging",
     "core:window:allow-set-focus",
     "core:window:allow-set-theme",
@@ -16,6 +17,18 @@
     "fs:default",
     "updater:default",
     "process:default",
+    {
+      "identifier": "fs:allow-mkdir",
+      "allow": [{ "path": "**/*.assets" }]
+    },
+    {
+      "identifier": "fs:allow-lstat",
+      "allow": [{ "path": "**" }]
+    },
+    {
+      "identifier": "fs:allow-remove",
+      "allow": [{ "path": "**/*.paperlight-*.tmp" }]
+    },
     {
       "identifier": "fs:allow-read-file",
       "allow": [{ "path": "**" }]

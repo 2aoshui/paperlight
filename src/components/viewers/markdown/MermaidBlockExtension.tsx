@@ -31,7 +31,8 @@ function MermaidBlockComponent({ node, updateAttributes }: NodeViewProps) {
         if (cancelled) return;
         mermaid.initialize({
           startOnLoad: false,
-          securityLevel: 'loose',
+          securityLevel: 'strict',
+          suppressErrorRendering: true,
           theme: isDark ? 'dark' : 'neutral',
           fontFamily: 'Inter, Noto Sans SC, sans-serif',
         });

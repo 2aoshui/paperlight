@@ -48,6 +48,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useImperativeHandle,
   useRef,
   useState,
@@ -64,12 +65,15 @@ export interface CodeEditorDiagnostic {
 }
 
 export interface CodeEditorHandle {
+  insertText: (text: string) => void;
   openFindReplace: (withReplace?: boolean) => void;
   focus: () => void;
   jumpToPosition: (pos: number) => void;
 }
 
 interface CodeEditorProps {
+  readingKey?: string;
+  findRequest?: { nonce: number; query?: string; replace?: boolean } | null;
   value: string;
   extension?: string;
   wordWrap?: boolean;
@@ -304,7 +308,8 @@ function computeMatches(
   findText: string,
   caseSensitive: boolean,
   wholeWord: boolean,
-  regexp: boolean
+  regexp: boolean,
+  limit = MAX_SEARCH_MATCHES
 ): { matches: MatchRange[]; regexError: boolean } {
   if (!findText) return { matches: [], regexError: false };
   const query = new SearchQuery({
@@ -320,7 +325,7 @@ function computeMatches(
   const matches: MatchRange[] = [];
   const cursor = query.getCursor(state);
   let step = cursor.next();
-  while (!step.done && matches.length < MAX_SEARCH_MATCHES) {
+  while (!step.done && matches.length < limit) {
     if (step.value.to > step.value.from) {
       matches.push({ from: step.value.from, to: step.value.to });
     }
@@ -346,7 +351,7 @@ function buildReplacementText(
 }
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor(
-  { value, extension, wordWrap = true, readOnly = false, placeholder, diagnostics, onChange },
+  { value, readingKey, findRequest, extension, wordWrap = true, readOnly = false, placeholder, diagnostics, onChange },
   ref
 ) {
   const isDark = useContext(DarkModeContext);
@@ -358,7 +363,6 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
 
   const onChangeRef = useRef(onChange);
   const isSyncingExternalRef = useRef(false);
-  onChangeRef.current = onChange;
 
   // Floating Find & Replace popup state
   const [searchOpen, setSearchOpen] = useState(false);
@@ -419,15 +423,24 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const openPopupRef = useRef(openPopup);
   const closePopupRef = useRef(closePopup);
   const searchOpenRef = useRef(searchOpen);
-  openPopupRef.current = openPopup;
-  closePopupRef.current = closePopup;
-  searchOpenRef.current = searchOpen;
+  useLayoutEffect(() => {
+    onChangeRef.current = onChange;
+    openPopupRef.current = openPopup;
+    closePopupRef.current = closePopup;
+    searchOpenRef.current = searchOpen;
+  }, [onChange, openPopup, closePopup, searchOpen]);
 
   useImperativeHandle(
     ref,
     () => ({
       openFindReplace: (withReplace = true) => {
         openPopup(withReplace);
+      },
+      insertText: (text) => {
+        const view = viewRef.current;
+        if (!view || view.state.readOnly) return;
+        view.dispatch(view.state.replaceSelection(text));
+        view.focus();
       },
       focus: () => {
         viewRef.current?.focus();
@@ -490,7 +503,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       ),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
-          setDocTick((n) => n + 1);
+          if (searchOpenRef.current) setDocTick((n) => n + 1);
           if (!isSyncingExternalRef.current && onChangeRef.current) {
             onChangeRef.current(update.state.doc.toString());
           }
@@ -526,14 +539,57 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     });
 
     viewRef.current = view;
+    const key = readingKey && 'pl_code_position:' + readingKey;
+    let frame = 0;
+    if (key) {
+      try {
+        const pos = JSON.parse(localStorage.getItem(key) ?? 'null');
+        if (pos && Number.isInteger(pos.cursor)) {
+          view.dispatch({ selection: { anchor: Math.max(0, Math.min(pos.cursor, view.state.doc.length)) } });
+          frame = requestAnimationFrame(() => { view.scrollDOM.scrollTop = pos.top; });
+        }
+      } catch { /* Older position format */ }
+    }
+    const remember = () => {
+      if (!key) return;
+      try {
+        localStorage.setItem(key, JSON.stringify({ cursor: view.state.selection.main.head, top: view.scrollDOM.scrollTop }));
+      } catch { /* Draft storage has priority. */ }
+    };
+    window.addEventListener('pagehide', remember);
 
     return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('pagehide', remember);
+      remember();
       view.destroy();
       viewRef.current = null;
     };
     // Recreate editor when language, wrap, placeholder, or readonly mode changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [extension, wordWrap, readOnly, placeholder]);
+  }, [extension, wordWrap, readOnly, placeholder, readingKey]);
+
+  useEffect(() => {
+    if (!findRequest) return;
+    const frame = requestAnimationFrame(() => {
+      openPopup(!!findRequest.replace);
+      if (findRequest.query !== undefined) {
+        setRegexp(false);
+        setWholeWord(false);
+        setCaseSensitive(false);
+        setFindText(findRequest.query);
+        const view = viewRef.current;
+        if (view) {
+          const pos = view.state.doc.toString().toLowerCase().indexOf(findRequest.query.toLowerCase());
+          if (pos >= 0) view.dispatch({
+            selection: { anchor: pos, head: pos + findRequest.query.length },
+            effects: EditorView.scrollIntoView(pos, { y: 'center' }),
+          });
+        }
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [findRequest, openPopup]);
 
   // Reconfigure built-in panels and tooltips without recreating the editor or losing undo history.
   useEffect(() => {
@@ -574,7 +630,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     const view = viewRef.current;
     if (!view) return;
 
-    if (!searchOpen || !findText) {
+    if (!searchOpen) return;
+    if (!findText) {
       setMatches([]);
       setActiveMatchIdx(-1);
       setRegexError(false);
@@ -661,7 +718,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     const view = viewRef.current;
     if (!view || readOnly || matches.length === 0) return;
 
-    const changes = matches.map((m) => {
+    // Only decorations are capped. A replacement must cover the complete document.
+    const all = computeMatches(view.state, findText, caseSensitive, wholeWord, regexp, Infinity).matches;
+    const changes = all.map((m) => {
       const matchedStr = view.state.sliceDoc(m.from, m.to);
       return {
         from: m.from,
@@ -673,7 +732,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     const count = changes.length;
     view.dispatch({ changes });
     setReplaceNotice(`已全局替换 ${count} 处`);
-  }, [readOnly, matches, findText, replaceText, caseSensitive, regexp]);
+  }, [readOnly, matches, findText, replaceText, caseSensitive, wholeWord, regexp]);
 
   // Drag handlers for moving the floating Find & Replace mini-popup
   const handleHeaderMouseDown = (e: React.MouseEvent) => {

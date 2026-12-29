@@ -82,6 +82,24 @@ test('serializeDocumentForTransfer optimizes clean disk binaries and preserves d
   assert.equal(hydratedMd.isDirty, true);
 });
 
+test('native transfer nulls never turn text into binary data or prevent lazy disk reads', async () => {
+  const doc = { id: 'id1', name: 'draft.md', path: 'D:/draft.md', textContent: 'notes', format: 'markdown',
+    extension: 'md', revision: 4, diskVersion: 'time:5:', isDirty: true, lastModified: 100 };
+  const deps = { readFileByPath: async () => ({ binaryContent: Uint8Array.of(1, 2, 3) }) };
+  const payload = { ...serializeDocumentForTransfer(doc), binaryBase64: null };
+  const md = await hydrateTransferredDocument(payload, deps);
+  assert.equal(md.binaryContent, undefined);
+  assert.equal(md.textContent, 'notes');
+  assert.equal(md.diskVersion, doc.diskVersion);
+  assert.equal(md.revision, 4);
+  const pdf = await hydrateTransferredDocument({ ...payload, textContent: null, isDirty: false, format: 'pdf' }, deps);
+  assert.deepEqual(pdf.binaryContent, Uint8Array.of(1, 2, 3));
+  const sheets = [{ name: 'Sheet1', cells: { A1: { raw: 'edit' } } }];
+  const workbook = await hydrateTransferredDocument({ ...payload, textContent: null, format: 'spreadsheet',
+    editorState: { sheets } }, deps);
+  assert.deepEqual(workbook.sheets, sheets);
+});
+
 test('reorderTabs moves tabs accurately across slots without mutating input', () => {
   const original = ['A', 'B', 'C', 'D'];
   assert.deepEqual(reorderTabs(original, 0, 2), ['B', 'A', 'C', 'D']);

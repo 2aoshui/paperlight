@@ -1,0 +1,15 @@
+{
+  "productName": "PaperlightQA050",
+  "identifier": "app.paperlight.qa050",
+  "mainBinaryName": "paperlight-qa050",
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "publisher": "PaperlightQA050",
+    "fileAssociations": [],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "skip"
+      }
+    }
+  }
+}

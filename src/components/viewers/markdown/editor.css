@@ -1,0 +1,70 @@
+.pl-md-panel {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.pl-md-panel input {
+  width: 168px;
+  min-width: 90px;
+  max-width: 100%;
+  padding: 6px 9px;
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.pl-md-panel input:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.pl-md-panel .pl-md-href {
+  flex: 1;
+  max-width: 430px;
+}
+
+.pl-md-panel button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pl-md-dismiss {
+  margin-left: auto;
+}
+
+.pl-prose .pl-md-match {
+  background: color-mix(in srgb, #facc15 45%, transparent);
+  border-radius: 2px;
+}
+
+.pl-prose .pl-md-match.is-current {
+  background: #fb923c;
+  color: #24221e;
+  outline: 1px solid #ea580c;
+}
+
+.pl-prose a[href^="https://paperlight.local/note/"] {
+  cursor: pointer;
+}
+
+@media print {
+  .pl-md-panel {
+    display: none;
+  }
+
+  .pl-prose .pl-md-match,
+  .pl-prose .pl-md-match.is-current {
+    background: transparent;
+    color: inherit;
+    outline: none;
+  }
+}

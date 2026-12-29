@@ -41,6 +41,15 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Run document regression tests
+        run: npm test
+
+      - name: Verify editing and reading workflows
+        if: matrix.platform == 'windows-latest'
+        run: |
+          npx playwright install chromium --only-shell
+          npm run test:ui
+
       - name: Build and release signed Tauri bundles
         uses: tauri-apps/tauri-action@v0
         env:

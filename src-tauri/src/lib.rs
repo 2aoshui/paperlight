@@ -23,6 +23,7 @@ struct TransferDocPayload {
     format: String,
     text_content: Option<String>,
     binary_base64: Option<String>,
+    editor_state: Option<serde_json::Value>,
     is_dirty: bool,
     is_sample: Option<bool>,
     last_modified: u64,
@@ -576,8 +577,10 @@ fn transfer_tab_to_window(
     Ok(true)
 }
 
+// WebView2 window creation needs the Windows event loop to keep pumping messages.
+// Synchronous IPC handlers block it until the new window is already built.
 #[tauri::command]
-fn detach_tab_to_new_window(
+async fn detach_tab_to_new_window(
     app: AppHandle,
     window: WebviewWindow,
     state: tauri::State<'_, WindowState>,

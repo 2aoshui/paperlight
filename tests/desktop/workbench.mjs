@@ -27,14 +27,8 @@ export async function testWorkbench({ page, dir, openFile, check, save, until, b
   const side = page.locator('.pl-split-notes');
   await side.locator('select').selectOption({ label: '案例笔记.md' });
   await side.locator('.ProseMirror').getByText('观察记录').waitFor();
-  await main.evaluate((el) => {
-    const r = document.createRange();
-    r.selectNodeContents(el.querySelector('p').firstChild);
-    const s = getSelection();
-    s.removeAllRanges();
-    s.addRange(r);
-    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-  });
+  // Exercise a real pointer selection, including focus returning from the split selector.
+  await main.locator('p').first().click({ clickCount: 3, position: { x: 15, y: 12 } });
   await page.locator('.pl-quick-quote').getByText('摘录到笔记').click();
   const cite = side.locator('a[href^="https://paperlight.local/note/"]');
   await cite.waitFor();

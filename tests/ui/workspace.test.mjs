@@ -45,9 +45,13 @@ async function save(page) {
   return readFile(await (await download).path());
 }
 async function open(page, name, buffer) {
-  const picker = page.waitForEvent('filechooser');
-  await page.keyboard.press('Control+o');
-  await (await picker).setFiles({ name, buffer, mimeType: 'application/octet-stream' });
+  // On cold boots the first editor can take focus while the shortcut is being
+  // sent. Use the visible command for setup and exercise Ctrl+O separately.
+  const [picker] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByTitle('打开文档 (Ctrl+O)', { exact: true }).click(),
+  ]);
+  await picker.setFiles({ name, buffer, mimeType: 'application/octet-stream' });
 }
 async function insert(page, text, selector = '.ProseMirror') {
   await page.locator(selector).focus();
@@ -207,6 +211,19 @@ test('Enter followed by save at 0, 100 and 500 ms always writes the latest CSV v
     assert.equal((await save(p)).toString(), '00123,updated' + delay + '\r\n');
     assert.equal(await p.locator('.pl-tab-dirty').count(), 0);
   }
+});
+
+test('Ctrl+O opens a document from the focused Markdown editor', async (t) => {
+  const p = await workspace(t, { 'first.md': 'editor ready' });
+  const editor = p.locator('.ProseMirror');
+  await editor.getByText('editor ready').waitFor();
+  await editor.focus();
+  const [picker] = await Promise.all([
+    p.waitForEvent('filechooser'),
+    p.keyboard.press('Control+o'),
+  ]);
+  await picker.setFiles({ name: 'next.md', buffer: Buffer.from('shortcut opened'), mimeType: 'text/markdown' });
+  await editor.getByText('shortcut opened').waitFor();
 });
 
 test('recovery still works when restoring clean tabs is disabled', async (t) => {

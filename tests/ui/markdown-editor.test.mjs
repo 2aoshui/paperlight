@@ -130,6 +130,22 @@ test('Markdown tabs independently restore scroll and caret', async t => {
   assert.ok((await editor.innerText()).startsWith('pa插入ragraph 0'));
 });
 
+test('Ctrl+Home immediately after focusing a restored tab overrides the old caret', async t => {
+  const page = await workspace(t, { 'one.md': 'first line', 'two.md': 'second tab' });
+  const editor = page.locator('.ProseMirror');
+  await editor.focus();
+  await page.keyboard.press('Control+End');
+  await page.waitForFunction(() => getSelection()?.anchorOffset === 10);
+  await page.keyboard.press('Control+Tab');
+  await editor.getByText('second tab').waitFor();
+  await page.keyboard.press('Control+Tab');
+  await editor.getByText('first line').waitFor();
+  await editor.focus();
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.insertText('start-');
+  assert.equal(await editor.innerText(), 'start-first line');
+});
+
 test('a citation returns to its annotated source in the same window', async t => {
   const page = await workspace(t, {
     'excerpt.md': '[来源](https://paperlight.local/note/note-1)',

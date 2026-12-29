@@ -1,4 +1,6 @@
 import { Extension } from '@tiptap/core';
+import { Selection } from '@tiptap/pm/state';
+import type { EditorProps } from '@tiptap/pm/view';
 import { EditorContent, useEditor } from '@tiptap/react';
 import {
   Bold,
@@ -45,7 +47,18 @@ import { visualEditNeedsManualSave } from './markdown/visualSave';
 import './markdown/editor.css';
 
 const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
-const editorProps = { attributes: { class: 'pl-prose', spellcheck: 'false' } };
+const editorProps: EditorProps = {
+  attributes: { class: 'pl-prose', spellcheck: 'false' },
+  // A native jump to the first character just after focus can be mistaken for
+  // Chromium resetting the caret. Commit the user's shortcut to editor state.
+  handleKeyDown(view, event) {
+    if (event.key !== 'Home' || !(event.ctrlKey || event.metaKey) || event.altKey ||
+        event.shiftKey || event.isComposing || view.composing) return false;
+    const { doc, tr } = view.state;
+    view.dispatch(tr.setSelection(Selection.atStart(doc)).scrollIntoView());
+    return true;
+  },
+};
 // The workspace keeps its latest event when the active tab changes. A remount
 // of that tab must not insert the same drop a second time.
 const consumedDrops = new WeakSet<object>();

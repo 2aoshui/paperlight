@@ -10,6 +10,7 @@
     "icons": "node scripts/build-icons.mjs",
     "dev": "node scripts/copy-pdf-assets.mjs && vite",
     "build": "node scripts/copy-pdf-assets.mjs && tsc -b && vite build",
+    "test": "node --test tests/*.test.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
     "tauri": "tauri"
@@ -49,7 +50,9 @@
     "@tiptap/pm": "^3.35.3",
     "@tiptap/react": "^3.35.3",
     "@tiptap/starter-kit": "^3.35.3",
+    "cfb": "^1.2.2",
     "codemirror": "^6.0.2",
+    "dompurify": "^3.5.2",
     "highlight.js": "^11.13.0",
     "js-yaml": "^5.6.1",
     "jszip": "^3.10.2",

@@ -1,8 +1,14 @@
 import type { DocumentFormat } from '../types/document';
 
 const MARKDOWN_EXTS = new Set(['md', 'markdown', 'mdown', 'mkd', 'mdx']);
-const PRESENTATION_EXTS = new Set(['pptx', 'ppt', 'ppsx', 'potx', 'odp']);
-const SPREADSHEET_EXTS = new Set(['xlsx', 'xls', 'csv', 'tsv', 'ods']);
+export const WORD_EXTS = new Set([
+  'docx', 'doc', 'docs', 'docm', 'dot', 'dotx', 'dotm', 'wps', 'wpt',
+  'odt', 'ott', 'fodt', 'rtf',
+]);
+export const PRESENTATION_EXTS = new Set([
+  'pptx', 'ppt', 'ppsx', 'potx', 'odp', 'pptm', 'ppsm', 'potm', 'pps', 'pot', 'otp',
+]);
+export const SPREADSHEET_EXTS = new Set(['xlsx', 'xls', 'csv', 'tsv', 'ods']);
 const JSON_EXTS = new Set(['json', 'jsonc', 'geojson']);
 const YAML_EXTS = new Set(['yaml', 'yml']);
 const HTML_EXTS = new Set(['html', 'htm', 'xhtml']);
@@ -33,7 +39,7 @@ export function getFileExtension(filename: string): string {
 export function detectDocumentFormat(filename: string): DocumentFormat {
   const ext = getFileExtension(filename);
   if (MARKDOWN_EXTS.has(ext)) return 'markdown';
-  if (ext === 'docx') return 'docx';
+  if (WORD_EXTS.has(ext)) return 'docx';
   if (ext === 'pdf') return 'pdf';
   if (PRESENTATION_EXTS.has(ext)) return 'presentation';
   if (SPREADSHEET_EXTS.has(ext)) return 'spreadsheet';
@@ -59,7 +65,10 @@ export function getFormatDisplayLabel(format: DocumentFormat, ext?: string): str
     case 'markdown':
       return 'Markdown';
     case 'docx':
-      return 'Word (.docx)';
+      if (ext === 'rtf') return 'RTF 富文本';
+      if (ext === 'odt' || ext === 'ott' || ext === 'fodt') return `OpenDocument (.${ext})`;
+      if (ext === 'wps' || ext === 'wpt') return `WPS 文字 (.${ext})`;
+      return `Word (.${ext || 'docx'})`;
     case 'pdf':
       return 'PDF 文档';
     case 'presentation':
@@ -86,7 +95,7 @@ export function getFormatBadge(format: DocumentFormat, ext?: string): string {
     case 'markdown':
       return 'MD';
     case 'docx':
-      return 'DOC';
+      return (ext || 'doc').toUpperCase();
     case 'pdf':
       return 'PDF';
     case 'presentation':
@@ -108,17 +117,14 @@ export function getFormatBadge(format: DocumentFormat, ext?: string): string {
   }
 }
 
+export const SUPPORTED_EXTENSIONS = [
+  ...MARKDOWN_EXTS, ...WORD_EXTS, 'pdf', 'epub',
+  ...PRESENTATION_EXTS, ...SPREADSHEET_EXTS,
+  ...JSON_EXTS, ...YAML_EXTS, ...HTML_EXTS, 'txt', 'log', ...CODE_EXTS,
+];
+
 export function getSupportedAcceptString(): string {
-  return [
-    '.md,.markdown,.mdx',
-    '.docx,.pdf,.epub',
-    '.pptx,.ppt,.ppsx,.potx,.odp',
-    '.xlsx,.xls,.csv,.tsv,.ods',
-    '.json,.yaml,.yml',
-    '.html,.htm,.xml,.svg',
-    '.txt,.log,.ini,.toml,.env',
-    '.js,.ts,.tsx,.jsx,.py,.rs,.go,.java,.c,.cpp,.h,.css,.scss,.sql,.sh',
-  ].join(',');
+  return SUPPORTED_EXTENSIONS.map((ext) => `.${ext}`).join(',');
 }
 
 export function computeTextStats(text: string) {

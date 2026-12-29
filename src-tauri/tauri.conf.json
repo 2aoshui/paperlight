@@ -97,9 +97,15 @@
         "role": "Editor"
       },
       {
-        "ext": ["docx"],
+        "ext": ["docx", "doc", "docs", "docm", "dot", "dotx", "dotm", "wps", "wpt"],
         "name": "Word Document",
-        "description": "Microsoft Word Document",
+        "description": "Word Document or Template",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["odt", "ott", "fodt", "rtf"],
+        "name": "Rich Text Document",
+        "description": "OpenDocument Text or Rich Text Document",
         "role": "Viewer"
       },
       {
@@ -109,7 +115,7 @@
         "role": "Viewer"
       },
       {
-        "ext": ["pptx", "ppt", "ppsx", "potx", "odp"],
+        "ext": ["pptx", "ppt", "ppsx", "potx", "odp", "pptm", "ppsm", "potm", "pps", "pot", "otp"],
         "name": "Presentation Document",
         "description": "PowerPoint or OpenDocument Presentation",
         "role": "Viewer"

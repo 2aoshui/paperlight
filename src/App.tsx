@@ -623,7 +623,7 @@ export default function App() {
       for (const item of incoming) {
         const idx = next.findIndex((d) => d.id === item.id);
         if (idx >= 0) {
-          next[idx] = item;
+          if (!next[idx].isDirty) next[idx] = item;
         } else {
           next.push(item);
         }
@@ -632,6 +632,51 @@ export default function App() {
     });
     setActiveDocId(incoming[incoming.length - 1].id);
   }, []);
+
+  // The native WebView handles file drops itself. Wait for session restoration
+  // before opening paths passed by the OS so the requested tab stays active.
+  useEffect(() => {
+    if (!isTauri || !sessionReady) return;
+    let cancelled = false;
+    const listeners: Array<() => void> = [];
+    const subscribe = (unlisten: () => void) => {
+      if (cancelled) unlisten();
+      else listeners.push(unlisten);
+    };
+    const openPaths = async (paths: string[]) => {
+      if (cancelled || !paths.length) return;
+      const results = await Promise.allSettled(paths.map(readTauriFileByPath));
+      if (cancelled) return;
+      const opened = results.flatMap((r) => r.status === 'fulfilled' ? [r.value] : []);
+      openOrFocusDocs(opened);
+      const failed = paths.length - opened.length;
+      if (failed) notify(`${failed} 个文件无法读取，请检查文件是否存在或有权限访问`);
+    };
+    const listenForFiles = async () => {
+      const [{ invoke }, { listen }, { getCurrentWebview }] = await Promise.all([
+        import('@tauri-apps/api/core'),
+        import('@tauri-apps/api/event'),
+        import('@tauri-apps/api/webview'),
+      ]);
+      if (cancelled) return;
+      const openPending = () => invoke<string[]>('take_open_files')
+        .then(openPaths)
+        .catch(() => notify('无法获取系统传入的文件路径'));
+      subscribe(await listen('open-files', openPending));
+      if (cancelled) return;
+      void openPending();
+      subscribe(await getCurrentWebview().onDragDropEvent(({ payload }) => {
+        if (cancelled || payload.type === 'over') return;
+        setIsDragging(payload.type === 'enter');
+        if (payload.type === 'drop') void openPaths(payload.paths);
+      }));
+    };
+    void listenForFiles().catch(() => notify('无法监听桌面文件打开事件'));
+    return () => {
+      cancelled = true;
+      for (const unlisten of listeners) unlisten();
+    };
+  }, [isTauri, sessionReady, openOrFocusDocs, notify]);
 
   const handleCreateByType = useCallback(
     async (extOrFilename: string) => {
@@ -1364,6 +1409,7 @@ export default function App() {
     e.preventDefault();
     dragCounterRef.current = 0;
     setIsDragging(false);
+    if (isTauri) return;
     const files = Array.from(e.dataTransfer.files || []);
     if (files.length === 0) return;
     try {
@@ -1387,7 +1433,7 @@ export default function App() {
       {
         id: 'act-open',
         category: '文档',
-        label: '打开本地文件（支持 MD / DOCX / PDF / PPT / XLSX / EPUB / 代码）',
+        label: '打开本地文件（MD / DOC / DOCX / WPS / ODT / RTF / PDF / PPT / XLSX / EPUB / 代码）',
         shortcut: 'Ctrl+O',
         run: handleOpenFiles,
       },
@@ -2504,7 +2550,7 @@ export default function App() {
             <Upload size={36} style={{ color: 'var(--accent)' }} />
             <h3>松开即可在 Paperlight 中打开</h3>
             <p>
-              支持 Markdown (.md)、Word (.docx)、PDF、PPT (.pptx/.ppt/.odp)、Excel (.xlsx/.xls/.csv)、EPUB、JSON、YAML、HTML 与各类代码文件
+              支持 Markdown、Word (.doc/.docx/.docs)、WPS、ODT、RTF、PDF、PPT、Excel、EPUB、JSON、YAML、HTML 与各类代码文件
             </p>
           </div>
         </div>

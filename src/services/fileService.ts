@@ -4,7 +4,11 @@ import {
   getFileExtension,
   getSupportedAcceptString,
   isBinaryFormat,
-} from '../utils/formatDetector';
+  PRESENTATION_EXTS,
+  SPREADSHEET_EXTS,
+  SUPPORTED_EXTENSIONS,
+  WORD_EXTS,
+} from '../utils/formatDetector.ts';
 
 declare global {
   interface Window {
@@ -25,78 +29,35 @@ function createDocId(name: string, path?: string): string {
  */
 export async function openLocalFiles(): Promise<PaperlightDocument[]> {
   if (isTauriRuntime()) {
-    const [{ open }, { readFile, readTextFile }] = await Promise.all([
-      import('@tauri-apps/plugin-dialog'),
-      import('@tauri-apps/plugin-fs'),
-    ]);
+    const { open } = await import('@tauri-apps/plugin-dialog');
 
     const selected = await open({
       multiple: true,
       title: '打开文档 — Paperlight',
       filters: [
-        {
-          name: '所有支持文档',
-          extensions: [
-            'md', 'markdown', 'mdx', 'docx', 'pdf', 'epub',
-            'pptx', 'ppt', 'ppsx', 'potx', 'odp',
-            'xlsx', 'xls', 'csv', 'tsv', 'ods', 'json', 'yaml', 'yml',
-            'html', 'htm', 'xml', 'txt', 'js', 'ts', 'tsx', 'jsx',
-            'py', 'rs', 'go', 'java', 'c', 'cpp', 'css', 'sql', 'sh', 'toml',
-          ],
-        },
-        { name: '演示文稿 (PPT)', extensions: ['pptx', 'ppt', 'ppsx', 'potx', 'odp'] },
-        { name: '电子表格 (Excel)', extensions: ['xlsx', 'xls', 'csv', 'tsv', 'ods'] },
+        { name: '所有支持文档', extensions: SUPPORTED_EXTENSIONS },
+        { name: '文字文档 (Word / WPS / ODT / RTF)', extensions: [...WORD_EXTS] },
+        { name: '演示文稿 (PPT)', extensions: [...PRESENTATION_EXTS] },
+        { name: '电子表格 (Excel)', extensions: [...SPREADSHEET_EXTS] },
         { name: '所有文件', extensions: ['*'] },
       ],
     });
 
     if (!selected) return [];
     const paths = Array.isArray(selected) ? selected : [selected];
-    const docs: PaperlightDocument[] = [];
-
-    for (const filePath of paths) {
-      const name = filePath.split(/[\\/]/).pop() || filePath;
-      const ext = getFileExtension(name);
-      const format = detectDocumentFormat(name);
-      if (isBinaryFormat(format, ext)) {
-        const bytes = await readFile(filePath);
-        docs.push({
-          id: createDocId(name, filePath),
-          name,
-          path: filePath,
-          extension: ext,
-          format,
-          binaryContent: new Uint8Array(bytes),
-          isDirty: false,
-          lastModified: Date.now(),
-        });
-      } else {
-        const text = await readTextFile(filePath);
-        docs.push({
-          id: createDocId(name, filePath),
-          name,
-          path: filePath,
-          extension: ext,
-          format,
-          textContent: text,
-          isDirty: false,
-          lastModified: Date.now(),
-        });
-      }
-    }
-    return docs;
+    return Promise.all(paths.map(readTauriFileByPath));
   }
 
   // Browser fallback: File input picker
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const input = document.createElement('input');
     input.type = 'file';
     input.multiple = true;
     input.accept = getSupportedAcceptString();
-    input.onchange = async () => {
+    input.oncancel = () => resolve([]);
+    input.onchange = () => {
       const files = Array.from(input.files || []);
-      const docs = await Promise.all(files.map(readBrowserFile));
-      resolve(docs);
+      Promise.all(files.map(readBrowserFile)).then(resolve, reject);
     };
     input.click();
   });

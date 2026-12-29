@@ -1,9 +1,9 @@
 import { Download, FileEdit, Printer } from 'lucide-react';
-import mammoth from 'mammoth';
 import { useEffect, useState } from 'react';
 import type { DocumentStats, OutlineItem } from '../../types/document';
-import { computeTextStats } from '../../utils/formatDetector';
+import { computeTextStats, getFileExtension, getFormatDisplayLabel } from '../../utils/formatDetector';
 import { buildExportHtml, htmlToMarkdown } from '../../utils/markdownCodec';
+import { parseWordDocument } from '../../utils/wordParser';
 import { triggerBlobDownload } from '../../services/fileService';
 
 interface DocxViewerProps {
@@ -24,26 +24,26 @@ export function DocxViewer({
   scrollToHeadingId,
 }: DocxViewerProps) {
   const [html, setHtml] = useState<string>('');
+  const [textOnly, setTextOnly] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const ext = getFileExtension(name);
+  const label = getFormatDisplayLabel('docx', ext);
+  const basename = name.replace(/\.[^.]+$/, '');
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError('');
+    setHtml('');
+    setTextOnly(false);
+    onOutlineChange([]);
+    onStatsChange({ label });
 
-    const arrayBuffer = binary.buffer.slice(
-      binary.byteOffset,
-      binary.byteOffset + binary.byteLength
-    ) as ArrayBuffer;
-
-    mammoth
-      .convertToHtml({ arrayBuffer })
-      .then((result) => {
+    parseWordDocument(binary, ext)
+      .then(({ body, textOnly }) => {
         if (cancelled) return;
-        const parser = new DOMParser();
-        const parsed = parser.parseFromString(result.value, 'text/html');
-        const headings = parsed.querySelectorAll('h1, h2, h3, h4');
+        const headings = body.querySelectorAll('h1, h2, h3, h4, h5, h6');
         const outline: OutlineItem[] = [];
         headings.forEach((h, idx) => {
           const text = (h.textContent || '').trim();
@@ -57,12 +57,13 @@ export function DocxViewer({
           });
         });
 
-        const plainText = parsed.body.textContent || '';
+        const plainText = Array.from(body.childNodes, (node) => node.textContent).join('\n');
         const s = computeTextStats(plainText);
-        setHtml(parsed.body.innerHTML);
+        if (plainText.trim() || body.querySelector('img')) setHtml(body.innerHTML);
+        setTextOnly(textOnly);
         onOutlineChange(outline);
         onStatsChange({
-          label: 'Word (.docx)',
+          label,
           words: s.words,
           chars: s.chars,
           readingMinutes: s.readingMinutes,
@@ -78,7 +79,7 @@ export function DocxViewer({
     return () => {
       cancelled = true;
     };
-  }, [binary, onOutlineChange, onStatsChange]);
+  }, [binary, ext, label, onOutlineChange, onStatsChange]);
 
   useEffect(() => {
     if (!scrollToHeadingId) return;
@@ -88,15 +89,14 @@ export function DocxViewer({
 
   const handleConvert = () => {
     const md = htmlToMarkdown(html);
-    const mdName = name.replace(/\.docx$/i, '') + '.md';
-    onConvertToMarkdown(mdName, md);
+    onConvertToMarkdown(basename + '.md', md);
   };
 
   const handleExportHtml = () => {
     const out = buildExportHtml(name, html);
     triggerBlobDownload(
       new Blob([out], { type: 'text/html;charset=utf-8' }),
-      name.replace(/\.docx$/i, '') + '.html'
+      basename + '.html'
     );
   };
 
@@ -105,7 +105,7 @@ export function DocxViewer({
       <div className="pl-subbar">
         <div className="pl-subbar-group">
           <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', fontWeight: 500 }}>
-            Word 文档阅读视图
+            {label} · {textOnly ? '正文预览' : '阅读视图'}
           </span>
         </div>
         <div className="pl-subbar-group">
@@ -117,7 +117,7 @@ export function DocxViewer({
             <Download size={13} />
             导出 HTML
           </button>
-          <button type="button" className="pl-pill-btn" onClick={() => window.print()}>
+          <button type="button" className="pl-pill-btn" onClick={() => window.print()} disabled={!html}>
             <Printer size={13} />
             打印 / PDF
           </button>
@@ -127,11 +127,17 @@ export function DocxViewer({
       {error ? (
         <div className="pl-banner is-error">{error}</div>
       ) : loading ? (
-        <div className="pl-banner">正在解析 Word 文档…</div>
+        <div className="pl-banner">正在解析文档…</div>
+      ) : !html ? (
+        <div className="pl-banner">文档中没有可预览的正文或图片。</div>
       ) : (
         <div className="pl-scroll-canvas">
           <div className="pl-page-column">
-            <article className="pl-prose" dangerouslySetInnerHTML={{ __html: html }} />
+            <article
+              className="pl-prose"
+              style={textOnly ? { whiteSpace: 'pre-wrap' } : undefined}
+              dangerouslySetInnerHTML={{ __html: html }}
+            />
           </div>
         </div>
       )}

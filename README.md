@@ -12,10 +12,14 @@ Paperlight 基于 **Tauri v2 (Rust) + React + TypeScript** 构建，无需付费
   - 原生支持 **Mermaid 流程图**实时渲染与源码切换
   - 支持 GFM 表格、待办清单、代码高亮、大纲导航、专注模式与打字机模式
   - 支持导出独立 HTML 与打印/另存为 PDF
-- **Word、PDF 与 PPT 演示文稿（`.docx` / `.pdf` / `.pptx` / `.ppt` / `.ppsx` / `.potx` / `.odp`）**
-  - `.docx` 优雅排版阅读、自动提取标题大纲，并支持 **一键转为 Markdown 编辑**
+- **Word、WPS 兼容文档与 OpenDocument**
+  - `.docx` / `.docm` / `.dotx` / `.dotm` 支持排版阅读、自动提取标题大纲。不会执行宏。
+  - Word 97–2003 的 `.doc` / `.dot`、`.rtf` 和 `.odt` / `.ott` / `.fodt` 支持正文预览，复杂排版和图片可能省略。
+  - `.docs` / `.wps` / `.wpt` 按实际内容识别，支持兼容 Word、RTF、HTML 等格式的文件。旧版专有格式和加密文档请先在 Word 或 WPS 中另存为未加密的 `.docx`。
+  - 阅读时可以 **转为 Markdown 编辑**、导出 HTML 或打印，转换会新建标签页并保留原文件。
+- **PDF 与演示文稿**
   - `.pdf` 离线高清渲染、页码跳转与自由缩放
-  - `.pptx` / `.ppsx` / `.potx` / `.odp` / `.ppt` 原生离线解析，支持左侧缩略图导航、大纲联动、演讲者备注、搜索、转 Markdown 以及 **WPS 风格全屏放映（`F5` / `Shift+F5` / `B` 黑屏 / `W` 白屏）**
+  - `.pptx` / `.ppsx` / `.potx` / `.pptm` / `.ppsm` / `.potm` / `.odp` / `.otp` 支持缩略图导航、大纲联动、演讲者备注、搜索、转 Markdown 以及 **全屏放映（`F5` / `Shift+F5` / `B` 黑屏 / `W` 白屏）**。旧版 `.ppt` / `.pps` / `.pot` 采用文本与结构预览。
 - **表格与结构化数据（`.xlsx` / `.xls` / `.csv` / `.tsv` / `.ods` / `.json` / `.yaml` / `.yml`）**
   - Excel / CSV 支持 **完整电子表格编辑**：拖拽框选区域、右下角填充柄智能拖拽（公式偏移 / 数字序列 / 日期与文本模式）、选区拖拽移动、行列宽拖拽调整、合并单元格、冻结首行、45+ 常用公式函数（`SUM`、`AVERAGE`、`IF`、`VLOOKUP`、`SUMIF` 等）与 `fx` 函数向导、加粗/斜体/颜色/背景/对齐/边框/货币百分比格式、查找替换、多工作表管理及带样式保存导出 `.xlsx` / `.csv` / Markdown
   - JSON / YAML 支持交互式折叠结构树、关键词过滤、实时语法校验、美化格式化与 JSON/YAML 互转
@@ -51,6 +55,7 @@ Paperlight 基于 **Tauri v2 (Rust) + React + TypeScript** 构建，无需付费
 ### 环境要求
 
 - Node.js 20+
+- 运行读取格式的回归测试（`npm test`）需要 Node.js 22.18+，可直接加载 TypeScript 测试依赖
 - Rust 1.77+（仅构建 Tauri 桌面安装包时需要）
 
 ### 1. 浏览器开发预览（无需 Rust）

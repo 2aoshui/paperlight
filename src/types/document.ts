@@ -43,7 +43,7 @@ export interface PaperlightDocument {
   format: DocumentFormat;
   /** Text content for text-based formats */
   textContent?: string;
-  /** Binary content for docx / pdf / xlsx / epub */
+  /** Original bytes for word-processing documents, PDF, presentations, spreadsheets and EPUB. */
   binaryContent?: Uint8Array;
   /** Whether the document has unsaved edits */
   isDirty: boolean;

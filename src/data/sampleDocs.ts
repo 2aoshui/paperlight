@@ -18,7 +18,7 @@ Paperlight 致力于提供安静、纯粹、无干扰的桌面文档空间，将
 
 - [x] **可视化编辑**：实时渲染标题、表格、代码块、待办事项，按 \`Ctrl + /\` 一键切换源码视图
 - [x] **数学公式与图表**：原生支持 KaTeX 数学公式与 Mermaid 流程图，点击即可就地编辑
-- [x] **全格式文档直开**：拖拽或点击即可打开 \`.md\`、\`.docx\`、\`.pdf\`、\`.pptx\`、\`.ppt\`、\`.odp\`、\`.xlsx\`、\`.xls\`、\`.csv\`、\`.json\`、\`.yaml\`、\`.html\`、\`.epub\` 及常见源代码
+- [x] **直接打开本地文档**：拖入 Word、RTF、OpenDocument、PDF、演示文稿、表格、电子书或源代码，也可按 \`Ctrl + O\` 选择文件
 - [x] **电子表格深度编辑**：支持单元格拖拽选区、填充柄智能序列/公式拖拽、选区拖拽移动、45+ 常用公式函数、富格式工具栏与样式保存
 - [x] **WPS 风格常用快捷键**：支持 \`F5\` / \`Shift+F5\` 放映 PPT、\`F2\` 编辑单元格、\`Alt+=\` 自动求和、\`Ctrl+D/R\` 填充、\`Ctrl+B/I/U\` 格式、\`F12\` 另存为与 \`Ctrl+W\` 关闭标签
 - [x] **完全免费开源**：基于 Tauri v2 + Rust 构建，安装包体积小巧，零订阅、零广告、纯本地离线运行
@@ -47,8 +47,10 @@ graph LR
 | 文档类别 | 支持扩展名 | 支持能力 |
 | --- | --- | --- |
 | Markdown | \`.md\`, \`.markdown\`, \`.mdx\` | 可视化编辑、源码切换、大纲、KaTeX、Mermaid、导出 |
-| 办公文档 | \`.docx\`, \`.pdf\` | 优雅排版阅读、Word 一键转 Markdown 编辑、PDF 缩放翻页 |
-| 演示文稿 | \`.pptx\`, \`.ppt\`, \`.ppsx\`, \`.potx\`, \`.odp\` | 缩略图导航、演讲者备注、全屏放映（F5/Shift+F5）、转 Markdown |
+| 文字文档 | \`.docx\`, \`.docm\`, \`.dotx\`, \`.dotm\` | 排版阅读、标题大纲、转 Markdown，宏不会运行 |
+| 正文预览 | \`.doc\`, \`.dot\`, \`.rtf\`, \`.odt\`, \`.ott\`, \`.fodt\` | 读取正文、转 Markdown。也能识别使用兼容格式的 \`.docs\`、\`.wps\`、\`.wpt\` |
+| PDF | \`.pdf\` | 缩放、翻页和跳转 |
+| 演示文稿 | \`.pptx\`, \`.ppt\`, \`.ppsx\`, \`.potx\`, \`.odp\` 等 | 缩略图导航、演讲者备注、全屏放映（F5/Shift+F5）、转 Markdown |
 | 表格数据 | \`.xlsx\`, \`.xls\`, \`.csv\`, \`.tsv\`, \`.ods\` | 拖拽填充与移动、公式函数引擎、富格式编辑、多工作表与样式导出 |
 | 结构化配置 | \`.json\`, \`.yaml\`, \`.yml\` | 交互式折叠树、语法校验、格式化、JSON/YAML 互转 |
 | 代码与网页 | \`.txt\`, \`.html\`, \`.rs\`, \`.ts\`, \`.py\` 等 | CodeMirror 语法高亮、查找替换、HTML 分屏实时预览 |
@@ -85,7 +87,7 @@ export const SAMPLE_JSON = `{
     "typewriterMode": false
   },
   "supportedFormats": [
-    "md", "docx", "pdf", "pptx", "ppt", "odp", "xlsx", "csv", "json", "yaml", "html", "epub", "code"
+    "md", "docx", "doc", "docs", "rtf", "odt", "pdf", "pptx", "ppt", "odp", "xlsx", "csv", "json", "yaml", "html", "epub", "code"
   ]
 }
 `;

@@ -1358,7 +1358,15 @@ function parseLegacyPpt(binary: Uint8Array): ParsedPresentation {
       const dataStart = offset + 8;
       const dataEnd = Math.min(end, dataStart + recLen);
 
-      if (recType === 0x03ee /* RT_Slide */) {
+      // Master and notes placeholders are not slides. SlideListWithText
+      // instance 0 contains slide text; other instances hold masters/notes.
+      if (recType === 0x03f8 || recType === 0x03f0 || (recType === 0x0ff0 && verInst >> 4)) {
+        offset = dataEnd;
+        continue;
+      }
+      if (recType === 0x03f3 /* RT_SlidePersistAtom */) {
+        flushSlide();
+      } else if (recType === 0x03ee /* RT_Slide */) {
         flushSlide();
         walkRecords(dataStart, dataEnd, depth + 1);
         flushSlide();
@@ -1439,7 +1447,7 @@ function parseLegacyPpt(binary: Uint8Array): ParsedPresentation {
     slideWidthPt: 960,
     slideHeightPt: 540,
     slides,
-    notice: '传统二进制 .ppt 格式采用文本与结构提取模式渲染；建议另存为 .pptx 以获得完整排版与图片显示。',
+    notice: '旧版演示文稿仅预览文字与结构。如需查看排版和图片，请另存为 .pptx。',
     cleanup: () => {},
   };
 }
@@ -1456,7 +1464,7 @@ export async function parsePresentation(
   // Detect ZIP header (PK\x03\x04) vs OLE2 header (D0 CF 11 E0)
   const isZip = binary.length >= 4 && binary[0] === 0x50 && binary[1] === 0x4b;
 
-  if (ext === 'odp') {
+  if (ext === 'odp' || ext === 'otp') {
     return parseOdp(binary);
   }
   if (ext === 'ppt' && !isZip) {

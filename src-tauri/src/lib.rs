@@ -1,3 +1,14 @@
+use std::{path::PathBuf, sync::Mutex};
+
+// Finder may send an Opened event before the webview has restored its tabs.
+// Keep paths until the frontend is ready, including arguments from Explorer.
+struct PendingFiles(Mutex<Vec<PathBuf>>);
+
+#[tauri::command]
+fn take_open_files(files: tauri::State<'_, PendingFiles>) -> Vec<PathBuf> {
+    std::mem::take(&mut *files.0.lock().unwrap())
+}
+
 #[cfg(windows)]
 fn set_taskbar_icon(window: &tauri::WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
     use tauri::utils::platform::WINDOWS_APP_ICON_RESOURCE_ID;
@@ -65,7 +76,14 @@ fn set_taskbar_icon(window: &tauri::WebviewWindow) -> Result<(), Box<dyn std::er
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let paths = std::env::args_os()
+        .skip(1)
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+        .collect();
     let builder = tauri::Builder::default()
+        .manage(PendingFiles(Mutex::new(paths)))
+        .invoke_handler(tauri::generate_handler![take_open_files])
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_process::init());
@@ -85,6 +103,19 @@ pub fn run() {
     });
 
     builder
-        .run(tauri::generate_context!())
-        .expect("error while running Paperlight");
+        .build(tauri::generate_context!())
+        .expect("error while building Paperlight")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = _event {
+                use tauri::{Emitter, Manager};
+                let files = _app.state::<PendingFiles>();
+                let paths = urls
+                    .into_iter()
+                    .filter_map(|url| url.to_file_path().ok())
+                    .filter(|path| path.is_file());
+                files.0.lock().unwrap().extend(paths);
+                let _ = _app.emit("open-files", ());
+            }
+        });
 }

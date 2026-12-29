@@ -9,6 +9,7 @@ import {
   Copy,
   CopyPlus,
   Download,
+  ExternalLink,
   FileCode2,
   FileEdit,
   FilePlus2,
@@ -18,6 +19,7 @@ import {
   Folder,
   FolderOpen,
   ListTree,
+  Merge,
   Moon,
   MoveHorizontal,
   Palette,
@@ -83,6 +85,18 @@ import {
   isBinaryFormat,
 } from './utils/formatDetector';
 import { buildExportHtml, markdownToHtml } from './utils/markdownCodec';
+import {
+  computeTabInsertSlot,
+  hydrateTransferredDocument,
+  insertOrMergeDocAt,
+  reorderTabs,
+  serializeDocumentForTransfer,
+  shouldDetachTab,
+  type PendingTransfer,
+  type TabDragHoverEvent,
+  type TabHoverTarget,
+  type WindowSummary,
+} from './utils/tabTransfer';
 
 // Keep the welcome editor available immediately. Load other formats on first use.
 const DocxViewer = lazy(() =>
@@ -130,6 +144,106 @@ interface PersistedSession {
 
 const SESSION_STORAGE_KEY = 'pl_session_v1';
 
+interface ActiveTabDrag {
+  docId: string;
+  docName: string;
+  docBadge: string;
+  pointerX: number;
+  pointerY: number;
+  mode: 'reorder' | 'detach' | 'merge';
+  insertSlot: number | null;
+  targetWindowLabel: string | null;
+  canDetach: boolean;
+}
+
+interface IncomingTabHover {
+  docName: string;
+  docBadge: string;
+  insertSlot: number | null;
+}
+
+async function loadSampleDocumentById(sampleId: string): Promise<PaperlightDocument | null> {
+  if (sampleId === 'sample:welcome.md') {
+    return {
+      id: 'sample:welcome.md',
+      name: '欢迎使用 Paperlight.md',
+      extension: 'md',
+      format: 'markdown',
+      textContent: WELCOME_MARKDOWN,
+      isDirty: false,
+      isSample: true,
+      lastModified: Date.now(),
+    };
+  }
+  const sample = SAMPLE_FILES.find((s) => s.id === sampleId);
+  if (!sample) return null;
+  if (sample.inlineText !== undefined) {
+    return {
+      id: sample.id,
+      name: sample.name,
+      extension: sample.extension,
+      format: sample.format,
+      textContent: sample.inlineText,
+      isDirty: false,
+      isSample: true,
+      lastModified: Date.now(),
+    };
+  }
+  if (sample.inlineBase64 !== undefined) {
+    return {
+      id: sample.id,
+      name: sample.name,
+      extension: sample.extension,
+      format: sample.format,
+      binaryContent: decodeBase64ToBytes(sample.inlineBase64),
+      isDirty: false,
+      isSample: true,
+      lastModified: Date.now(),
+    };
+  }
+  if (sample.inlineBytes !== undefined) {
+    return {
+      id: sample.id,
+      name: sample.name,
+      extension: sample.extension,
+      format: sample.format,
+      binaryContent: sample.inlineBytes(),
+      isDirty: false,
+      isSample: true,
+      lastModified: Date.now(),
+    };
+  }
+  if (sample.url) {
+    const resp = await fetch(sample.url);
+    if (!resp.ok) throw new Error(`示例文件加载失败 (${resp.status})`);
+    if (isBinaryFormat(sample.format, sample.extension)) {
+      const buf = await resp.arrayBuffer();
+      return {
+        id: sample.id,
+        name: sample.name,
+        extension: sample.extension,
+        format: sample.format,
+        binaryContent: new Uint8Array(buf),
+        isDirty: false,
+        isSample: true,
+        lastModified: Date.now(),
+      };
+    }
+    const txt = await resp.text();
+    return {
+      id: sample.id,
+      name: sample.name,
+      extension: sample.extension,
+      format: sample.format,
+      textContent: txt,
+      isDirty: false,
+      isSample: true,
+      lastModified: Date.now(),
+    };
+  }
+  return null;
+}
+
 function FormatIcon({ format, size = 14 }: { format: DocumentFormat; size?: number }) {
   switch (format) {
     case 'presentation':
@@ -149,19 +263,33 @@ function FormatIcon({ format, size = 14 }: { format: DocumentFormat; size?: numb
 }
 
 export default function App() {
-  const [docs, setDocs] = useState<PaperlightDocument[]>(() => [
-    {
-      id: 'sample:welcome.md',
-      name: '欢迎使用 Paperlight.md',
-      extension: 'md',
-      format: 'markdown',
-      textContent: WELCOME_MARKDOWN,
-      isDirty: false,
-      isSample: true,
-      lastModified: Date.now(),
-    },
-  ]);
-  const [activeDocId, setActiveDocId] = useState<string | null>('sample:welcome.md');
+  const isDetachedWindow = useMemo(
+    () =>
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('detached') === '1',
+    []
+  );
+  const [isPrimaryWindow, setIsPrimaryWindow] = useState(!isDetachedWindow);
+
+  const [docs, setDocs] = useState<PaperlightDocument[]>(() =>
+    isDetachedWindow
+      ? []
+      : [
+          {
+            id: 'sample:welcome.md',
+            name: '欢迎使用 Paperlight.md',
+            extension: 'md',
+            format: 'markdown',
+            textContent: WELCOME_MARKDOWN,
+            isDirty: false,
+            isSample: true,
+            lastModified: Date.now(),
+          },
+        ]
+  );
+  const [activeDocId, setActiveDocId] = useState<string | null>(
+    isDetachedWindow ? null : 'sample:welcome.md'
+  );
 
   // UI state
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -217,6 +345,8 @@ export default function App() {
   const [updateResult, setUpdateResult] = useState<AppUpdateCheckResult | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [tabDrag, setTabDrag] = useState<ActiveTabDrag | null>(null);
+  const [incomingDragHover, setIncomingDragHover] = useState<IncomingTabHover | null>(null);
 
   // Active document metadata
   const [outline, setOutline] = useState<OutlineItem[]>([]);
@@ -240,7 +370,17 @@ export default function App() {
 
   const dragCounterRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
+  const headerRef = useRef<HTMLElement>(null);
   const tabsStripRef = useRef<HTMLDivElement>(null);
+  const tabsMultirowRef = useRef<HTMLDivElement>(null);
+  const docsRef = useRef(docs);
+  const activeDocIdRef = useRef(activeDocId);
+  useEffect(() => {
+    docsRef.current = docs;
+    activeDocIdRef.current = activeDocId;
+  }, [docs, activeDocId]);
+  const suppressTabClickRef = useRef(false);
+  const incomingDropSlotRef = useRef<number | null>(null);
   const [sessionReady, setSessionReady] = useState(false);
 
   const activeDoc = useMemo(
@@ -291,8 +431,92 @@ export default function App() {
     localStorage.setItem('pl_samples_collapsed', String(samplesCollapsed));
   }, [samplesCollapsed]);
 
-  // Restore last opened session on startup/reload so files are never wiped
+  // Sync primary-window ownership from Rust (e.g. if main closes while detached windows remain)
   useEffect(() => {
+    if (!isTauri) return;
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    (async () => {
+      try {
+        const [{ invoke }, { listen }] = await Promise.all([
+          import('@tauri-apps/api/core'),
+          import('@tauri-apps/api/event'),
+        ]);
+        if (cancelled) return;
+        const primary = await invoke<boolean>('is_primary_window');
+        if (!cancelled) setIsPrimaryWindow(primary);
+        const stop = await listen<boolean>('window-primary-changed', ({ payload }) => {
+          if (!cancelled) setIsPrimaryWindow(Boolean(payload));
+        });
+        if (cancelled) stop();
+        else unlisten = stop;
+      } catch {
+        // Ignore outside desktop runtime
+      }
+    })();
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [isTauri]);
+
+  // Keep appearance preferences in sync across multiple Paperlight windows
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'pl_theme' && e.newValue) {
+        const nextTheme = THEMES.find((item) => item.id === e.newValue);
+        if (nextTheme) setTheme(nextTheme);
+      } else if (e.key === 'pl_font' && (e.newValue === 'sans' || e.newValue === 'serif' || e.newValue === 'mono')) {
+        setFontMode(e.newValue);
+      } else if (e.key === 'pl_fontsize' && e.newValue) {
+        const size = Number(e.newValue);
+        if (size >= 13 && size <= 22) setFontSize(size);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  // Restore last opened session on startup/reload (primary window) or hydrate
+  // the transferred tab (detached window) so detached windows only show their own tab.
+  useEffect(() => {
+    let cancelled = false;
+    if (isDetachedWindow) {
+      if (!isTauri) {
+        setSessionReady(true);
+        return;
+      }
+      (async () => {
+        try {
+          const { invoke } = await import('@tauri-apps/api/core');
+          const pending = await invoke<PendingTransfer[]>('take_transferred_docs');
+          const hydrated: PaperlightDocument[] = [];
+          for (const item of pending) {
+            try {
+              const doc = await hydrateTransferredDocument(item.doc, {
+                readFileByPath: readTauriFileByPath,
+                loadSampleById: loadSampleDocumentById,
+              });
+              hydrated.push(doc);
+            } catch {
+              // Skip unreadable transfer
+            }
+          }
+          if (!cancelled && hydrated.length > 0) {
+            setDocs(hydrated);
+            setActiveDocId(hydrated[hydrated.length - 1].id);
+          }
+        } catch {
+          // Ignore transfer fetch errors
+        } finally {
+          if (!cancelled) setSessionReady(true);
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+
     if (!restoreSession) {
       setSessionReady(true);
       return;
@@ -302,7 +526,6 @@ export default function App() {
       setSessionReady(true);
       return;
     }
-    let cancelled = false;
     (async () => {
       try {
         const saved = JSON.parse(raw) as PersistedSession;
@@ -316,42 +539,9 @@ export default function App() {
               // File moved or deleted on disk; skip gracefully
             }
           } else if (entry.kind === 'sample' && entry.sampleId) {
-            const sample = SAMPLE_FILES.find((s) => s.id === entry.sampleId);
-            if (sample) {
-              if (sample.inlineText !== undefined) {
-                restored.push({
-                  id: sample.id,
-                  name: sample.name,
-                  extension: sample.extension,
-                  format: sample.format,
-                  textContent: sample.inlineText,
-                  isDirty: false,
-                  isSample: true,
-                  lastModified: Date.now(),
-                });
-              } else if (sample.inlineBase64 !== undefined) {
-                restored.push({
-                  id: sample.id,
-                  name: sample.name,
-                  extension: sample.extension,
-                  format: sample.format,
-                  binaryContent: decodeBase64ToBytes(sample.inlineBase64),
-                  isDirty: false,
-                  isSample: true,
-                  lastModified: Date.now(),
-                });
-              } else if (sample.inlineBytes !== undefined) {
-                restored.push({
-                  id: sample.id,
-                  name: sample.name,
-                  extension: sample.extension,
-                  format: sample.format,
-                  binaryContent: sample.inlineBytes(),
-                  isDirty: false,
-                  isSample: true,
-                  lastModified: Date.now(),
-                });
-              }
+            const sampleDoc = await loadSampleDocumentById(entry.sampleId).catch(() => null);
+            if (sampleDoc) {
+              restored.push(sampleDoc);
             }
           } else if (entry.kind === 'memory' && entry.name && entry.textContent !== undefined) {
             const ext = entry.extension || getFileExtension(entry.name);
@@ -399,7 +589,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [isTauri, restoreSession]);
+  }, [isDetachedWindow, isTauri, restoreSession]);
 
   // Fade over the restored workspace, without keeping a ready app waiting.
   useEffect(() => {
@@ -423,9 +613,10 @@ export default function App() {
     return () => cancelAnimationFrame(frame);
   }, [sessionReady]);
 
-  // Persist open session automatically whenever tabs or folder change (only after hydration completes)
+  // Persist open session automatically whenever tabs or folder change
+  // (only after hydration completes and only from the primary window)
   useEffect(() => {
-    if (!sessionReady) return;
+    if (!sessionReady || !isPrimaryWindow) return;
     if (!restoreSession) {
       localStorage.removeItem(SESSION_STORAGE_KEY);
       return;
@@ -458,7 +649,7 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
-  }, [docs, activeDocId, folderPath, restoreSession, sessionReady]);
+  }, [docs, activeDocId, folderPath, restoreSession, sessionReady, isPrimaryWindow]);
 
   // Keep the document palette in sync with the viewer context before paint.
   useLayoutEffect(() => {
@@ -599,10 +790,10 @@ export default function App() {
     return () => window.removeEventListener('click', close);
   }, []);
 
-  // Load current version & silently check for desktop updates on startup
+  // Load current version & silently check for desktop updates on startup (primary window only)
   useEffect(() => {
     getCurrentAppVersion().then(setAppVersion).catch(() => {});
-    if (!isTauri) return;
+    if (!isTauri || isDetachedWindow) return;
     const timer = window.setTimeout(() => {
       checkForAppUpdate()
         .then((res) => {
@@ -614,7 +805,20 @@ export default function App() {
         .catch(() => {});
     }, 4000);
     return () => window.clearTimeout(timer);
-  }, [notify, isTauri]);
+  }, [notify, isTauri, isDetachedWindow]);
+
+  // Keep Rust window manager aware of this window's active document and tab count
+  useEffect(() => {
+    if (!isTauri || !sessionReady) return;
+    import('@tauri-apps/api/core')
+      .then(({ invoke }) =>
+        invoke('update_window_meta', {
+          activeDocName: activeDoc?.name ?? null,
+          docCount: docs.length,
+        })
+      )
+      .catch(() => {});
+  }, [isTauri, sessionReady, activeDoc?.name, docs.length]);
 
   const openOrFocusDocs = useCallback((incoming: PaperlightDocument[]) => {
     if (incoming.length === 0) return;
@@ -633,6 +837,334 @@ export default function App() {
     setActiveDocId(incoming[incoming.length - 1].id);
   }, []);
 
+  const getActiveTabBarEl = useCallback(() => {
+    return tabLayout === 'wrap' ? tabsMultirowRef.current : tabsStripRef.current;
+  }, [tabLayout]);
+
+  const getTabRects = useCallback((container: HTMLElement | null) => {
+    if (!container) return [];
+    return Array.from(container.querySelectorAll<HTMLElement>('.pl-tab')).map((el) =>
+      el.getBoundingClientRect()
+    );
+  }, []);
+
+  const removeDocAfterTransfer = useCallback(
+    (docId: string, closeIfEmpty: boolean) => {
+      setDocs((prev) => {
+        const idx = prev.findIndex((d) => d.id === docId);
+        if (idx < 0) return prev;
+        const next = prev.filter((d) => d.id !== docId);
+        if (activeDocIdRef.current === docId) {
+          const fallback = next[Math.min(idx, next.length - 1)] || null;
+          setActiveDocId(fallback ? fallback.id : null);
+        }
+        if (closeIfEmpty && next.length === 0 && isTauri) {
+          import('@tauri-apps/api/window')
+            .then(({ getCurrentWindow }) => getCurrentWindow().close())
+            .catch(() => {});
+        }
+        return next;
+      });
+    },
+    [isTauri]
+  );
+
+  const handleDetachDocToNewWindow = useCallback(
+    async (docId: string, dropAtCursor: boolean) => {
+      if (!isTauri) return;
+      const doc = docsRef.current.find((d) => d.id === docId);
+      if (!doc) return;
+      if (docsRef.current.length <= 1) {
+        notify('当前窗口只有 1 份文档，无需单独拆出');
+        return;
+      }
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const payload = serializeDocumentForTransfer(doc);
+        await invoke<string>('detach_tab_to_new_window', {
+          doc: payload,
+          dropAtCursor,
+        });
+        removeDocAfterTransfer(docId, false);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : '无法将标签页拆出到新窗口');
+      }
+    },
+    [isTauri, notify, removeDocAfterTransfer]
+  );
+
+  const handleTransferDocToWindow = useCallback(
+    async (docId: string, targetLabel: string, insertIndex?: number | null) => {
+      if (!isTauri) return false;
+      const doc = docsRef.current.find((d) => d.id === docId);
+      if (!doc) return false;
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const payload = serializeDocumentForTransfer(doc);
+        const transferred = await invoke<boolean>('transfer_tab_to_window', {
+          targetLabel,
+          doc: payload,
+          insertIndex: insertIndex ?? null,
+        });
+        if (transferred) {
+          removeDocAfterTransfer(docId, true);
+        }
+        return transferred;
+      } catch (err) {
+        notify(err instanceof Error ? err.message : '无法将标签页合并到目标窗口');
+        return false;
+      }
+    },
+    [isTauri, notify, removeDocAfterTransfer]
+  );
+
+  const handleTabPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, doc: PaperlightDocument) => {
+      if (e.button !== 0) return;
+      if ((e.target as HTMLElement).closest('.pl-tab-close')) return;
+
+      const sourceEl = e.currentTarget;
+      const pointerId = e.pointerId;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const docId = doc.id;
+      const docName = doc.name;
+      const docBadge = getFormatBadge(doc.format, doc.extension);
+
+      let started = false;
+      let cleanedUp = false;
+      let hoverInFlight = false;
+      let lastHoverCheck = 0;
+      let latestHoverTarget: TabHoverTarget | null = null;
+      let latestInsertSlot: number | null = null;
+      let latestDetachZone = false;
+      let tauriInvoke: typeof import('@tauri-apps/api/core').invoke | null = null;
+
+      if (isTauri) {
+        import('@tauri-apps/api/core')
+          .then(({ invoke }) => {
+            tauriInvoke = invoke;
+          })
+          .catch(() => {});
+      }
+
+      const updateVisualDrag = (clientX: number, clientY: number) => {
+        const tabBarEl = getActiveTabBarEl();
+        const tabBarRect =
+          tabBarEl?.getBoundingClientRect() ?? headerRef.current?.getBoundingClientRect();
+        const canDetach = docsRef.current.length > 1;
+        const inDetachZone =
+          isTauri && tabBarRect
+            ? shouldDetachTab(clientX, clientY, tabBarRect, {
+                width: window.innerWidth,
+                height: window.innerHeight,
+              })
+            : false;
+        latestDetachZone = inDetachZone;
+
+        // Smooth horizontal edge auto-scroll in single-row mode
+        if (tabLayout === 'scroll' && tabsStripRef.current && !inDetachZone) {
+          const strip = tabsStripRef.current;
+          const rect = strip.getBoundingClientRect();
+          if (clientX < rect.left + 28) {
+            strip.scrollLeft -= 10;
+          } else if (clientX > rect.right - 28) {
+            strip.scrollLeft += 10;
+          }
+        }
+
+        const slot =
+          !inDetachZone && !latestHoverTarget
+            ? computeTabInsertSlot(clientX, clientY, getTabRects(tabBarEl))
+            : null;
+        latestInsertSlot = slot;
+
+        const mode: ActiveTabDrag['mode'] = latestHoverTarget
+          ? 'merge'
+          : inDetachZone
+            ? 'detach'
+            : 'reorder';
+
+        setTabDrag({
+          docId,
+          docName,
+          docBadge,
+          pointerX: clientX,
+          pointerY: clientY,
+          mode,
+          insertSlot: slot,
+          targetWindowLabel: latestHoverTarget?.label ?? null,
+          canDetach,
+        });
+      };
+
+      const pollHoverTarget = (clientX: number, clientY: number) => {
+        if (!isTauri || !tauriInvoke || hoverInFlight) return;
+        const now = performance.now();
+        if (now - lastHoverCheck < 36) return;
+        lastHoverCheck = now;
+        hoverInFlight = true;
+        tauriInvoke<TabHoverTarget | null>('update_tab_drag_hover', {
+          docName,
+          docBadge,
+        })
+          .then((target) => {
+            if (cleanedUp) return;
+            latestHoverTarget = target;
+            updateVisualDrag(clientX, clientY);
+          })
+          .catch(() => {})
+          .finally(() => {
+            hoverInFlight = false;
+          });
+      };
+
+      const cleanup = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerCancel);
+        window.removeEventListener('keydown', onKeyDown);
+        document.body.classList.remove('pl-is-tab-dragging');
+        try {
+          if (sourceEl.hasPointerCapture(pointerId)) {
+            sourceEl.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // Ignore release errors if element unmounted
+        }
+        setTabDrag(null);
+      };
+
+      const clearHoverOnBackend = () => {
+        if (!isTauri) return;
+        if (tauriInvoke) {
+          void tauriInvoke('clear_tab_drag_hover').catch(() => {});
+        } else {
+          import('@tauri-apps/api/core')
+            .then(({ invoke }) => invoke('clear_tab_drag_hover'))
+            .catch(() => {});
+        }
+      };
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== pointerId) return;
+        if (!started) {
+          if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 6) {
+            return;
+          }
+          started = true;
+          suppressTabClickRef.current = true;
+          document.body.classList.add('pl-is-tab-dragging');
+          try {
+            sourceEl.setPointerCapture(pointerId);
+          } catch {
+            // Pointer capture may fail in synthetic events
+          }
+        }
+        updateVisualDrag(moveEvent.clientX, moveEvent.clientY);
+        pollHoverTarget(moveEvent.clientX, moveEvent.clientY);
+      };
+
+      const onPointerCancel = (cancelEvent: PointerEvent) => {
+        if (cancelEvent.pointerId !== pointerId) return;
+        cleanup();
+        clearHoverOnBackend();
+        window.setTimeout(() => {
+          suppressTabClickRef.current = false;
+        }, 0);
+      };
+
+      const onKeyDown = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key === 'Escape') {
+          cleanup();
+          clearHoverOnBackend();
+          window.setTimeout(() => {
+            suppressTabClickRef.current = false;
+          }, 0);
+        }
+      };
+
+      const onPointerUp = (upEvent: PointerEvent) => {
+        if (upEvent.pointerId !== pointerId) return;
+        const wasStarted = started;
+        const finalX = upEvent.clientX;
+        const finalY = upEvent.clientY;
+        const tabBarEl = getActiveTabBarEl();
+        const tabBarRect =
+          tabBarEl?.getBoundingClientRect() ?? headerRef.current?.getBoundingClientRect();
+        const finalDetachZone =
+          isTauri && tabBarRect
+            ? shouldDetachTab(finalX, finalY, tabBarRect, {
+                width: window.innerWidth,
+                height: window.innerHeight,
+              })
+            : latestDetachZone;
+        const finalSlot = !finalDetachZone
+          ? computeTabInsertSlot(finalX, finalY, getTabRects(tabBarEl))
+          : latestInsertSlot;
+
+        cleanup();
+
+        if (!wasStarted) {
+          return;
+        }
+
+        window.setTimeout(() => {
+          suppressTabClickRef.current = false;
+        }, 0);
+
+        void (async () => {
+          try {
+            let target = latestHoverTarget;
+            if (isTauri) {
+              const invokeFn = tauriInvoke ?? (await import('@tauri-apps/api/core')).invoke;
+              target = await invokeFn<TabHoverTarget | null>('update_tab_drag_hover', {
+                docName,
+                docBadge,
+              }).catch(() => target);
+            }
+
+            if (target && isTauri) {
+              await handleTransferDocToWindow(docId, target.label, null);
+              return;
+            }
+
+            if (isTauri && finalDetachZone) {
+              if (docsRef.current.length > 1) {
+                await handleDetachDocToNewWindow(docId, true);
+              }
+              return;
+            }
+
+            if (finalSlot !== null) {
+              setDocs((prev) => {
+                const fromIndex = prev.findIndex((d) => d.id === docId);
+                return reorderTabs(prev, fromIndex, finalSlot);
+              });
+            }
+          } finally {
+            clearHoverOnBackend();
+          }
+        })();
+      };
+
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerCancel);
+      window.addEventListener('keydown', onKeyDown);
+    },
+    [
+      getActiveTabBarEl,
+      getTabRects,
+      handleDetachDocToNewWindow,
+      handleTransferDocToWindow,
+      isTauri,
+      tabLayout,
+    ]
+  );
+
   // The native WebView handles file drops itself. Wait for session restoration
   // before opening paths passed by the OS so the requested tab stays active.
   useEffect(() => {
@@ -647,36 +1179,98 @@ export default function App() {
       if (cancelled || !paths.length) return;
       const results = await Promise.allSettled(paths.map(readTauriFileByPath));
       if (cancelled) return;
-      const opened = results.flatMap((r) => r.status === 'fulfilled' ? [r.value] : []);
+      const opened = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
       openOrFocusDocs(opened);
       const failed = paths.length - opened.length;
       if (failed) notify(`${failed} 个文件无法读取，请检查文件是否存在或有权限访问`);
     };
-    const listenForFiles = async () => {
+    const listenForEvents = async () => {
       const [{ invoke }, { listen }, { getCurrentWebview }] = await Promise.all([
         import('@tauri-apps/api/core'),
         import('@tauri-apps/api/event'),
         import('@tauri-apps/api/webview'),
       ]);
       if (cancelled) return;
-      const openPending = () => invoke<string[]>('take_open_files')
-        .then(openPaths)
-        .catch(() => notify('无法获取系统传入的文件路径'));
+      const openPending = () =>
+        invoke<string[]>('take_open_files')
+          .then(openPaths)
+          .catch(() => notify('无法获取系统传入的文件路径'));
       subscribe(await listen('open-files', openPending));
       if (cancelled) return;
       void openPending();
-      subscribe(await getCurrentWebview().onDragDropEvent(({ payload }) => {
-        if (cancelled || payload.type === 'over') return;
-        setIsDragging(payload.type === 'enter');
-        if (payload.type === 'drop') void openPaths(payload.paths);
-      }));
+
+      const receivePendingTransfers = async () => {
+        try {
+          const transfers = await invoke<PendingTransfer[]>('take_transferred_docs');
+          if (cancelled || !transfers.length) return;
+          const fallbackSlot = incomingDropSlotRef.current;
+          incomingDropSlotRef.current = null;
+          setIncomingDragHover(null);
+          for (const item of transfers) {
+            try {
+              const doc = await hydrateTransferredDocument(item.doc, {
+                readFileByPath: readTauriFileByPath,
+                loadSampleById: loadSampleDocumentById,
+              });
+              if (cancelled) return;
+              const slot = item.insertIndex ?? fallbackSlot;
+              setDocs((prev) => insertOrMergeDocAt(prev, doc, slot));
+              setActiveDocId(doc.id);
+            } catch {
+              notify(`无法接收拖入的文档：${item.doc.name}`);
+            }
+          }
+        } catch {
+          // Ignore transfer fetch errors
+        }
+      };
+      subscribe(await listen('pending-transfers-updated', receivePendingTransfers));
+      if (cancelled) return;
+      void receivePendingTransfers();
+
+      subscribe(
+        await listen<TabDragHoverEvent>('tab-drag-hover', ({ payload }) => {
+          if (cancelled) return;
+          if (!payload.active) {
+            incomingDropSlotRef.current = null;
+            setIncomingDragHover(null);
+            return;
+          }
+          const headerRect = headerRef.current?.getBoundingClientRect();
+          const tabBarEl = getActiveTabBarEl();
+          let insertSlot: number | null = null;
+          if (
+            headerRect &&
+            payload.relX !== undefined &&
+            payload.relY !== undefined &&
+            payload.relY <= headerRect.bottom + 28
+          ) {
+            insertSlot = computeTabInsertSlot(payload.relX, payload.relY, getTabRects(tabBarEl));
+          }
+          incomingDropSlotRef.current = insertSlot;
+          setIncomingDragHover({
+            docName: payload.docName || '文档',
+            docBadge: payload.docBadge || '',
+            insertSlot,
+          });
+        })
+      );
+      if (cancelled) return;
+
+      subscribe(
+        await getCurrentWebview().onDragDropEvent(({ payload }) => {
+          if (cancelled || payload.type === 'over') return;
+          setIsDragging(payload.type === 'enter');
+          if (payload.type === 'drop') void openPaths(payload.paths);
+        })
+      );
     };
-    void listenForFiles().catch(() => notify('无法监听桌面文件打开事件'));
+    void listenForEvents().catch(() => notify('无法监听桌面文件打开事件'));
     return () => {
       cancelled = true;
       for (const unlisten of listeners) unlisten();
     };
-  }, [isTauri, sessionReady, openOrFocusDocs, notify]);
+  }, [isTauri, sessionReady, openOrFocusDocs, notify, getActiveTabBarEl, getTabRects]);
 
   const handleCreateByType = useCallback(
     async (extOrFilename: string) => {
@@ -1083,102 +1677,149 @@ export default function App() {
     (e: React.MouseEvent, doc: PaperlightDocument) => {
       e.preventDefault();
       e.stopPropagation();
-      const items: ContextMenuItem[] = [
-        {
-          id: 'ctx-rename',
-          label: '重命名…',
-          icon: <FileEdit size={14} />,
-          onClick: () =>
-            setRenameTarget({
-              kind: 'doc',
-              docId: doc.id,
-              path: doc.path,
-              currentName: doc.name,
-            }),
-        },
-        {
-          id: 'ctx-save',
-          label: '保存',
-          shortcut: 'Ctrl+S',
-          icon: <Save size={14} />,
-          disabled: doc.textContent === undefined && doc.binaryContent === undefined,
-          onClick: () => handleSaveDoc(doc, false),
-        },
-        {
-          id: 'ctx-save-as',
-          label: '另存为…',
-          icon: <Download size={14} />,
-          disabled: doc.textContent === undefined && doc.binaryContent === undefined,
-          onClick: () => handleSaveDoc(doc, true),
-        },
-        {
-          id: 'ctx-duplicate',
-          label: '创建副本',
-          icon: <CopyPlus size={14} />,
-          onClick: () => handleDuplicateDoc(doc),
-        },
-        {
-          id: 'ctx-copy-path',
-          label: doc.path ? '复制文件路径' : '复制文件名',
-          icon: <Copy size={14} />,
-          onClick: () => {
-            navigator.clipboard?.writeText(doc.path || doc.name);
-            notify(doc.path ? '已复制文件路径' : '已复制文件名');
+      const x = e.clientX;
+      const y = e.clientY;
+
+      const buildItems = (otherWindows: WindowSummary[]): ContextMenuItem[] => {
+        const items: ContextMenuItem[] = [
+          {
+            id: 'ctx-rename',
+            label: '重命名…',
+            icon: <FileEdit size={14} />,
+            onClick: () =>
+              setRenameTarget({
+                kind: 'doc',
+                docId: doc.id,
+                path: doc.path,
+                currentName: doc.name,
+              }),
           },
-        },
-      ];
+          {
+            id: 'ctx-save',
+            label: '保存',
+            shortcut: 'Ctrl+S',
+            icon: <Save size={14} />,
+            disabled: doc.textContent === undefined && doc.binaryContent === undefined,
+            onClick: () => handleSaveDoc(doc, false),
+          },
+          {
+            id: 'ctx-save-as',
+            label: '另存为…',
+            icon: <Download size={14} />,
+            disabled: doc.textContent === undefined && doc.binaryContent === undefined,
+            onClick: () => handleSaveDoc(doc, true),
+          },
+          {
+            id: 'ctx-duplicate',
+            label: '创建副本',
+            icon: <CopyPlus size={14} />,
+            onClick: () => handleDuplicateDoc(doc),
+          },
+          {
+            id: 'ctx-copy-path',
+            label: doc.path ? '复制文件路径' : '复制文件名',
+            icon: <Copy size={14} />,
+            onClick: () => {
+              navigator.clipboard?.writeText(doc.path || doc.name);
+              notify(doc.path ? '已复制文件路径' : '已复制文件名');
+            },
+          },
+        ];
 
-      if (doc.path && isTauri) {
-        items.push({
-          id: 'ctx-reload',
-          label: '从磁盘重新加载',
-          icon: <RefreshCw size={14} />,
-          onClick: () => handleReloadDocFromDisk(doc),
-        });
-      }
-
-      if (doc.format === 'markdown') {
-        items.push({
-          id: 'ctx-export-html',
-          label: '导出为独立 HTML',
-          icon: <FileCode2 size={14} />,
-          onClick: () => handleExportHtml(doc),
-        });
-      }
-
-      items.push(
-        { id: 'ctx-div-1', divider: true },
-        {
-          id: 'ctx-close',
-          label: '关闭此文档',
-          icon: <X size={14} />,
-          onClick: () => handleCloseDoc(doc.id),
-        },
-        {
-          id: 'ctx-close-others',
-          label: '关闭其他文档',
-          disabled: docs.length <= 1,
-          onClick: () => handleCloseOthers(doc.id),
-        },
-        {
-          id: 'ctx-close-all',
-          label: '关闭全部文档',
-          danger: true,
-          onClick: handleCloseAll,
+        if (doc.path && isTauri) {
+          items.push({
+            id: 'ctx-reload',
+            label: '从磁盘重新加载',
+            icon: <RefreshCw size={14} />,
+            onClick: () => handleReloadDocFromDisk(doc),
+          });
         }
-      );
 
-      setContextMenu({ open: true, x: e.clientX, y: e.clientY, items });
+        if (doc.format === 'markdown') {
+          items.push({
+            id: 'ctx-export-html',
+            label: '导出为独立 HTML',
+            icon: <FileCode2 size={14} />,
+            onClick: () => handleExportHtml(doc),
+          });
+        }
+
+        if (isTauri) {
+          items.push({ id: 'ctx-div-win', divider: true });
+          items.push({
+            id: 'ctx-detach-window',
+            label: '移至新窗口',
+            icon: <ExternalLink size={14} />,
+            disabled: docs.length <= 1,
+            onClick: () => {
+              void handleDetachDocToNewWindow(doc.id, false);
+            },
+          });
+          for (const win of otherWindows) {
+            const summary = win.activeDocName
+              ? win.docCount > 1
+                ? `${win.activeDocName} 等 ${win.docCount} 份`
+                : win.activeDocName
+              : `${win.docCount} 份文档`;
+            items.push({
+              id: `ctx-merge-${win.label}`,
+              label: `合并到窗口（${summary}）`,
+              icon: <Merge size={14} />,
+              onClick: () => {
+                void handleTransferDocToWindow(doc.id, win.label, null);
+              },
+            });
+          }
+        }
+
+        items.push(
+          { id: 'ctx-div-1', divider: true },
+          {
+            id: 'ctx-close',
+            label: '关闭此文档',
+            icon: <X size={14} />,
+            onClick: () => handleCloseDoc(doc.id),
+          },
+          {
+            id: 'ctx-close-others',
+            label: '关闭其他文档',
+            disabled: docs.length <= 1,
+            onClick: () => handleCloseOthers(doc.id),
+          },
+          {
+            id: 'ctx-close-all',
+            label: '关闭全部文档',
+            danger: true,
+            onClick: handleCloseAll,
+          }
+        );
+
+        return items;
+      };
+
+      if (!isTauri) {
+        setContextMenu({ open: true, x, y, items: buildItems([]) });
+        return;
+      }
+
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke<WindowSummary[]>('list_other_windows'))
+        .catch(() => [] as WindowSummary[])
+        .then((otherWindows) => {
+          setContextMenu({ open: true, x, y, items: buildItems(otherWindows) });
+        });
     },
     [
       docs.length,
       handleCloseAll,
       handleCloseDoc,
       handleCloseOthers,
+      handleDetachDocToNewWindow,
       handleDuplicateDoc,
       handleExportHtml,
       handleReloadDocFromDisk,
       handleSaveDoc,
+      handleTransferDocToWindow,
       isTauri,
       notify,
     ]
@@ -1547,15 +2188,33 @@ export default function App() {
     setScrollTarget({ id: item.id, index: item.targetIndex, nonce: Date.now() });
   };
 
-  const renderTabItem = (doc: PaperlightDocument) => {
+  const activeInsertSlot =
+    incomingDragHover?.insertSlot !== undefined && incomingDragHover?.insertSlot !== null
+      ? incomingDragHover.insertSlot
+      : tabDrag?.mode === 'reorder'
+        ? tabDrag.insertSlot
+        : null;
+
+  const renderTabItem = (doc: PaperlightDocument, index: number) => {
     const isActive = doc.id === activeDocId;
+    const isDraggingSource = tabDrag?.docId === doc.id;
+    const isDropBefore = activeInsertSlot === index && !isDraggingSource;
+    const isDropAfter =
+      activeInsertSlot === docs.length && index === docs.length - 1 && !isDraggingSource;
     return (
       <div
         key={doc.id}
         role="tab"
         aria-selected={isActive}
-        className={`pl-tab ${isActive ? 'is-active' : ''}`}
-        onClick={() => setActiveDocId(doc.id)}
+        className={`pl-tab ${isActive ? 'is-active' : ''} ${isDraggingSource ? 'is-dragging-source' : ''} ${isDropBefore ? 'is-drop-before' : ''} ${isDropAfter ? 'is-drop-after' : ''}`}
+        onPointerDown={(e) => handleTabPointerDown(e, doc)}
+        onClick={() => {
+          if (suppressTabClickRef.current) {
+            suppressTabClickRef.current = false;
+            return;
+          }
+          setActiveDocId(doc.id);
+        }}
         onContextMenu={(e) => openDocContextMenu(e, doc)}
         onAuxClick={(e) => {
           if (e.button === 1) {
@@ -1585,14 +2244,14 @@ export default function App() {
 
   const shell = (
     <div
-      className="pl-shell"
+      className={`pl-shell ${incomingDragHover ? 'is-tab-drop-target' : ''}`}
       onDragEnter={onDragEnter}
       onDragOver={(e) => e.preventDefault()}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
       {/* Integrated Themed Topbar (Frameless Desktop Titlebar + Tab Strip) */}
-      <header className="pl-topbar">
+      <header ref={headerRef} className={`pl-topbar ${incomingDragHover ? 'is-tab-drop-target' : ''}`}>
         <div
           className={`pl-topbar-main ${isTauri ? 'is-tauri' : ''}`}
           data-tauri-drag-region
@@ -2022,7 +2681,7 @@ export default function App() {
 
         {/* Multi-Row Wrapped Tab Bar (when user switches to wrap mode) */}
         {tabLayout === 'wrap' && (
-          <div className="pl-tabs-multirow" role="tablist">
+          <div ref={tabsMultirowRef} className="pl-tabs-multirow" role="tablist">
             {docs.map(renderTabItem)}
             <button
               type="button"
@@ -2620,6 +3279,40 @@ export default function App() {
         items={contextMenu.items}
         onClose={() => setContextMenu((prev) => ({ ...prev, open: false }))}
       />
+
+      {/* Cross-Window Incoming Tab Drop Banner */}
+      {incomingDragHover && (
+        <div className="pl-tab-merge-banner" role="status" aria-live="polite">
+          {incomingDragHover.docBadge && (
+            <span className="pl-tab-badge">{incomingDragHover.docBadge}</span>
+          )}
+          <span>
+            松开以将「{incomingDragHover.docName}」合并到此窗口（合并后共 {docs.length + 1} 份文档）
+          </span>
+        </div>
+      )}
+
+      {/* Floating Tab Drag Ghost */}
+      {tabDrag && (
+        <div
+          className={`pl-tab-drag-ghost is-${tabDrag.mode} ${tabDrag.mode === 'detach' && !tabDrag.canDetach ? 'is-muted' : ''}`}
+          style={{
+            transform: `translate3d(${Math.round(tabDrag.pointerX + 12)}px, ${Math.round(tabDrag.pointerY + 14)}px, 0)`,
+          }}
+        >
+          <span className="pl-tab-badge">{tabDrag.docBadge}</span>
+          <span className="pl-tab-drag-ghost-name">{tabDrag.docName}</span>
+          {tabDrag.mode === 'merge' && (
+            <span className="pl-tab-drag-ghost-hint">合并到目标窗口</span>
+          )}
+          {tabDrag.mode === 'detach' && tabDrag.canDetach && (
+            <span className="pl-tab-drag-ghost-hint">松开在新窗口打开</span>
+          )}
+          {tabDrag.mode === 'detach' && !tabDrag.canDetach && (
+            <span className="pl-tab-drag-ghost-hint is-muted">拖入其他窗口可合并</span>
+          )}
+        </div>
+      )}
 
       {/* Toast Notification */}
       {toast && <div className="pl-toast">{toast}</div>}

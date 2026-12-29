@@ -345,6 +345,7 @@ textarea::placeholder {
 }
 
 .pl-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -358,7 +359,8 @@ textarea::placeholder {
   font-size: 12.5px;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+  user-select: none;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast);
 }
 
 .pl-tab:hover {
@@ -372,6 +374,117 @@ textarea::placeholder {
   border-color: var(--border-subtle);
   box-shadow: var(--shadow-sm);
   font-weight: 500;
+}
+
+.pl-tab.is-dragging-source {
+  opacity: 0.42;
+  border-style: dashed;
+  border-color: var(--border-strong);
+}
+
+.pl-tab.is-drop-before::before,
+.pl-tab.is-drop-after::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.pl-tab.is-drop-before::before {
+  left: -3px;
+}
+
+.pl-tab.is-drop-after::after {
+  right: -3px;
+}
+
+body.pl-is-tab-dragging,
+body.pl-is-tab-dragging * {
+  user-select: none !important;
+  cursor: grabbing !important;
+}
+
+.pl-shell.is-tab-drop-target {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.pl-topbar.is-tab-drop-target {
+  background: color-mix(in srgb, var(--bg-chrome) 88%, var(--accent) 12%);
+}
+
+.pl-tab-merge-banner {
+  position: fixed;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: var(--shadow-lg);
+  pointer-events: none;
+  z-index: 95;
+  white-space: nowrap;
+}
+
+.pl-tab-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 340px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: var(--shadow-lg);
+  pointer-events: none;
+  z-index: 120;
+  will-change: transform;
+}
+
+.pl-tab-drag-ghost.is-detach:not(.is-muted),
+.pl-tab-drag-ghost.is-merge {
+  border-color: var(--accent);
+}
+
+.pl-tab-drag-ghost-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 170px;
+}
+
+.pl-tab-drag-ghost-hint {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pl-tab-drag-ghost-hint.is-muted {
+  background: var(--bg-hover);
+  color: var(--text-muted);
 }
 
 [data-mode='dark'] .pl-tab.is-active,
@@ -1866,6 +1979,8 @@ textarea::placeholder {
   .pl-statusbar,
   .pl-subbar,
   .pl-md-toolbar,
+  .pl-tab-merge-banner,
+  .pl-tab-drag-ghost,
   .pl-toast {
     display: none !important;
   }

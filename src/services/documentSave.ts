@@ -6,6 +6,19 @@ export function withEdit(doc: Doc, edit: Pick<Doc, 'textContent' | 'sheets'>): D
   return { ...doc, ...edit, revision: (doc.revision ?? 0) + 1, isDirty: true, lastModified: Date.now() };
 }
 
+// Only disk-backed edits with an established conflict-check baseline are eligible.
+// Never let a background operation open a native file picker.
+export function manualSaveReason(doc: Doc): string | undefined {
+  if (doc.isSample || !doc.path) return '请按 Ctrl+S 选择首次保存位置';
+  if (doc.pendingRead || !doc.diskVersion) return '缺少文件版本，请手动另存副本';
+  if (doc.recovered) return '已恢复草稿，请先检查内容并按 Ctrl+S 确认保存';
+  if (doc.requiresManualSave) return '可视化编辑可能改变原有标记，请检查源码后手动保存或另存';
+  if (doc.format === 'spreadsheet') {
+    if (!doc.sheets?.length || !(['csv', 'tsv'].includes(doc.extension) ||
+        (doc.extension === 'xlsx' && doc.ownWorkbook))) return '为保护原工作簿，请先按 Ctrl+S 另存 XLSX 副本';
+  } else if (doc.textContent === undefined || doc.binaryContent) return '请手动另存副本';
+}
+
 export async function writeSnapshot(doc: Doc, forceDialog: boolean, isOpenElsewhere: (path: string) => boolean) {
   let textContent = doc.textContent;
   let binaryContent = doc.binaryContent;
@@ -55,6 +68,7 @@ export function acknowledgeSave(current: Doc, snapshot: Doc, result: Awaited<Ret
     ownWorkbook: !!snapshot.sheets || current.ownWorkbook,
     isSample: false,
     isDirty: changed,
-    ...(!changed && { textContent: result.textContent, binaryContent: result.binaryContent }),
+    ...(!changed && { textContent: result.textContent, binaryContent: result.binaryContent,
+      requiresManualSave: false, recovered: false }),
   };
 }

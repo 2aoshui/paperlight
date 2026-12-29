@@ -1131,62 +1131,38 @@ body.pl-is-tab-dragging * {
   margin: 5px 0;
 }
 
-.pl-appearance-popover {
-  width: 330px;
+.pl-more-menu {
+  min-width: min(232px, calc(100vw - 20px));
   max-height: calc(100vh - var(--topbar-height) - 12px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 8px;
 }
 
-.pl-appearance-controls .pl-popover-label {
-  font-size: 11.5px;
-  text-transform: none;
-  letter-spacing: normal;
+.pl-more-menu .pl-popover-item {
+  justify-content: flex-start;
+  gap: 8px;
+  white-space: nowrap;
 }
 
-.pl-appearance-options {
-  display: flex;
-  gap: 4px;
-  padding: 2px 4px 6px;
-}
-
-.pl-appearance-options .pl-pill-btn {
-  flex: 1;
-  justify-content: center;
-}
-
-@media (max-height: 600px) {
-  .pl-appearance-controls {
-    display: grid;
-    grid-template-columns: 84px minmax(0, 1fr);
-    align-items: center;
-  }
-
-  .pl-appearance-options {
-    padding-block: 4px;
-  }
-
-  .pl-appearance-options .pl-pill-btn {
-    padding: 0 5px;
-  }
-}
-
-.pl-theme-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-  padding-bottom: 8px;
-}
-
-.pl-theme-heading span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+.pl-more-menu .pl-popover-item:focus-visible {
+  background: var(--bg-active);
   color: var(--accent);
-  letter-spacing: normal;
-  text-transform: none;
+  outline: none;
+}
+
+.pl-more-menu kbd {
+  margin-left: auto;
+  font: 11px var(--font-mono);
+  color: var(--text-muted);
+}
+
+@media (max-width: 560px) {
+  .pl-topbar-main, .pl-brand-group, .pl-topbar-actions { gap: 2px; }
+  .pl-logo-title, .pl-open-label { display: none; }
+}
+
+@media (max-width: 360px) {
+  .pl-more-menu kbd { display: none; }
 }
 
 /* Command Palette Modal */
@@ -1897,32 +1873,6 @@ body.pl-is-tab-dragging * {
   flex-shrink: 0;
 }
 
-.pl-appearance-popover .pl-theme-cards {
-  padding: 0 4px 5px;
-  gap: 6px;
-}
-
-.pl-appearance-popover .pl-theme-card {
-  border-radius: 8px;
-  padding: 4px;
-}
-
-.pl-appearance-popover .pl-theme-preview {
-  height: 34px;
-  padding: 0 10%;
-  gap: 10%;
-  border-radius: 4px;
-}
-
-.pl-appearance-popover .pl-theme-sample {
-  font-size: 19px;
-}
-
-.pl-appearance-popover .pl-theme-name {
-  margin-top: 0;
-  font-size: 11.5px;
-  font-weight: 500;
-}
 
 @media (max-width: 600px) {
   .pl-settings-modal .pl-theme-cards {

@@ -87,6 +87,7 @@ interface SpreadsheetViewerProps {
   binaryContent?: Uint8Array;
   initialSheets?: SheetModel[];
   onWorkbookChange: (sheets: SheetModel[]) => void;
+  onEditingChange: (editing: boolean) => void;
   onOutlineChange: (outline: OutlineItem[]) => void;
   onStatsChange: (stats: DocumentStats) => void;
   onConvertToMarkdown: (title: string, markdown: string) => void;
@@ -155,6 +156,7 @@ export function SpreadsheetViewer({
   binaryContent,
   initialSheets,
   onWorkbookChange,
+  onEditingChange,
   onOutlineChange,
   onStatsChange,
   onConvertToMarkdown,
@@ -285,6 +287,12 @@ export function SpreadsheetViewer({
 
   // Publish the live value before the next user event, including while the cell
   // or formula bar still has focus. Escape publishes the pre-edit model again.
+  useLayoutEffect(() => {
+    if (!editingCell) return;
+    onEditingChange(true);
+    return () => onEditingChange(false);
+  }, [editingCell, onEditingChange]);
+
   const liveSheets = useMemo(
     () => editingCell ? withCellEdit(sheets, activeSheetIdx, editingCell, draftValue) : sheets,
     [sheets, activeSheetIdx, editingCell, draftValue]

@@ -19,6 +19,8 @@ interface SettingsModalProps {
   focusMode: boolean;
   typewriterMode: boolean;
   tabLayout: 'scroll' | 'wrap';
+  autoSave?: boolean;
+  onAutoSaveToggle: () => void;
   restoreSession: boolean;
   showSamples: boolean;
   appVersion: string;
@@ -43,6 +45,8 @@ export function SettingsModal({
   focusMode,
   typewriterMode,
   tabLayout,
+  autoSave,
+  onAutoSaveToggle,
   restoreSession,
   showSamples,
   appVersion,
@@ -204,6 +208,17 @@ export function SettingsModal({
                 </button>
               </div>
             </div>
+
+            {autoSave !== undefined && (
+              <div className="pl-settings-row">
+                <div>
+                  <div className="pl-settings-label">自动保存到原文件</div>
+                  <div className="pl-settings-desc">停止编辑 1.5 秒后写回已保存的文件。新文档请先按 Ctrl+S 选择位置。关闭后仍会备份本机草稿。</div>
+                </div>
+                <button type="button" role="switch" aria-label="自动保存到原文件" aria-checked={autoSave}
+                  className={`pl-switch ${autoSave ? 'is-on' : ''}`} onClick={onAutoSaveToggle} />
+              </div>
+            )}
 
             <div className="pl-settings-row">
               <div>

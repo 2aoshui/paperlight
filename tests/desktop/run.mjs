@@ -85,16 +85,46 @@ try {
   await writeFile(json, '{"id":123456789012345678}');
   await launch(file);
   await page.locator('.ProseMirror').getByText('desktop', { exact: true }).waitFor();
-  await page.locator('.pl-status-btn').filter({ hasText: '0.5.0' }).waitFor();
-  check('安装版 0.5.0、系统传入中文路径、真实 WebView2 启动');
+  await page.locator('.pl-status-btn').filter({ hasText: '0.5.1' }).waitFor();
+  check('安装版 0.5.1、系统传入中文路径、真实 WebView2 启动');
   if (process.argv.includes('--smoke')) {
     await closeWindow();
   } else {
     const visual = page.locator('main .ProseMirror');
     await visual.focus();
     await page.keyboard.press('Control+Home');
-    await page.keyboard.insertText('Edited-');
+    const status = page.locator('.pl-save-status');
+    const toggleAutoSave = async (wasEnabled) => {
+      await page.keyboard.press('Control+,');
+      const option = page.getByRole('switch', { name: '自动保存到原文件' });
+      await option.waitFor();
+      assert.equal(await option.getAttribute('aria-checked'), String(wasEnabled));
+      await option.click();
+      await page.getByLabel('关闭设置').click();
+    };
+    await page.keyboard.insertText('Edit');
+    await delay(850);
+    await page.keyboard.insertText('ed-');
+    await delay(900);
+    assert.equal(await readFile(file, 'utf8'), 'desktop');
+    await status.filter({ hasText: '已自动保存' }).waitFor();
+    assert.equal((await readFile(file, 'utf8')).trim(), 'Edited-desktop');
+    assert.equal(await active().locator('.pl-tab-dirty').count(), 0);
+    check('连续输入期间不写盘，停输后不按 Ctrl+S 自动保存原文件并清除未保存标记');
+    await toggleAutoSave(true);
+    await visual.focus();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText('Manual-Edited-desktop');
+    await delay(1900);
+    assert.equal((await readFile(file, 'utf8')).trim(), 'Edited-desktop');
     await save();
+    assert.equal((await readFile(file, 'utf8')).trim(), 'Manual-Edited-desktop');
+    await toggleAutoSave(false);
+    await visual.focus();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText('Edited-desktop');
+    await save();
+    check('关闭自动保存后原文件不变，手动保存有效，可重新启用');
     assert.equal((await readFile(file, 'utf8')).trim(), 'Edited-desktop');
     assert.ok(!(await readdir(dir)).some((n) => n.endsWith('.tmp')));
     check('Markdown 实际写盘、同目录临时文件清理');
@@ -111,7 +141,7 @@ try {
     await page.keyboard.press('Control+Home');
     await page.keyboard.insertText('Recovery-');
     await writeFile(file, 'externally changed');
-    await page.keyboard.press('Control+s');
+    await status.filter({ hasText: '保存失败' }).waitFor();
     await page.locator('.pl-toast').filter({ hasText: '磁盘文件已改变' }).waitFor();
     assert.equal(await readFile(file, 'utf8'), 'externally changed');
     await page.locator('.pl-win-btn.is-close').click();
@@ -125,6 +155,9 @@ try {
     await delay(1100);
     await launch();
     await visualAfterRestart();
+    await page.locator('.pl-save-status').filter({ hasText: '草稿待确认' }).waitFor();
+    await delay(1800);
+    assert.equal(await readFile(file, 'utf8'), 'externally changed');
     await page.keyboard.press('Control+w');
     await page.getByRole('dialog').getByText('放弃更改').click();
     await active().waitFor({ state: 'detached' });

@@ -41,6 +41,7 @@ import { highlightPlugin } from './markdown/find';
 import { createImageViews } from './markdown/imageView';
 import { createMarkdownSerializer, restoreVisualState } from './markdown/serialize';
 import { useVisualProgress } from './markdown/useVisualProgress';
+import { visualEditNeedsManualSave } from './markdown/visualSave';
 import './markdown/editor.css';
 
 const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
@@ -61,7 +62,7 @@ interface MarkdownEditorProps {
   focusMode: boolean;
   typewriterMode: boolean;
   onToggleSourceMode: () => void;
-  onChange: (nextMarkdown: string) => void;
+  onChange: (nextMarkdown: string, requiresManualSave?: boolean) => void;
   onOutlineChange: (outline: OutlineItem[]) => void;
   onStatsChange: (stats: DocumentStats) => void;
   scrollToHeadingId?: string | null;
@@ -109,7 +110,11 @@ export function MarkdownEditor({
   const focusedBlockRef = useRef<HTMLElement | null>(null);
   // This tracks what Tiptap actually contains. CodeMirror edits must not update it.
   const visualMarkdown = useRef(sourceMode ? null : content);
-  const [initialHtml] = useState(() => sourceMode ? '' : markdownToHtml(content));
+  const [initial] = useState(() => ({
+    html: sourceMode ? '' : markdownToHtml(content),
+    protect: !sourceMode && visualEditNeedsManualSave(content),
+  }));
+  const protectImport = useRef(initial.protect);
   const [serializer] = useState(createMarkdownSerializer);
 
   const extractOutlineAndStats = useCallback(
@@ -158,13 +163,18 @@ export function MarkdownEditor({
 
   const editor = useEditor({
     extensions,
-    content: initialHtml,
+    content: initial.html,
     editorProps,
     onUpdate: ({ editor: ed }) => {
       // Save and tab-switch actions must always see the latest transaction.
       const md = serializer.serialize(ed.state.doc);
       visualMarkdown.current = md;
-      onChange(md);
+      // The document owns this flag until a successful manual save. Never
+      // clear it on later keystrokes, switching to source, or remounting.
+      if (protectImport.current) {
+        protectImport.current = false;
+        onChange(md, true);
+      } else onChange(md);
     },
     onSelectionUpdate: ({ editor: ed }) => {
       // Focus mode active block tracking
@@ -200,6 +210,7 @@ export function MarkdownEditor({
   useLayoutEffect(() => {
     if (!editor || sourceMode || content === visualMarkdown.current) return;
     editor.view.updateState(restoreVisualState(editor.state, content));
+    protectImport.current = visualEditNeedsManualSave(content);
     visualMarkdown.current = content;
   }, [content, sourceMode, editor]);
 

@@ -20,6 +20,14 @@ export function useVisualProgress(
       if (Number.isFinite(top)) el.scrollTo({ top, behavior: 'instant' });
     } catch { /* A missing or outdated reading position is optional. */ }
 
+    // ProseMirror defers native selection synchronization on focus. Keyboard
+    // input immediately after a tab switch must land at the restored caret.
+    // A pointer click instead gets to place the caret at its own coordinates.
+    const view = editor.view;
+    const syncCaret = () => {
+      if (!editor.isDestroyed && !view.dom.matches(':active')) view.focus();
+    };
+    view.dom.addEventListener('focus', syncCaret);
     let timer = 0;
     const persist = () => {
       clearTimeout(timer);
@@ -28,7 +36,6 @@ export function useVisualProgress(
       try {
         // A tab shortcut can outrun ProseMirror's selectionchange listener.
         const native = el.ownerDocument.getSelection();
-        const view = editor.view;
         if (native?.anchorNode && native.focusNode && view.dom.contains(native.anchorNode) && view.dom.contains(native.focusNode)) {
           anchor = view.posAtDOM(native.anchorNode, native.anchorOffset);
           head = view.posAtDOM(native.focusNode, native.focusOffset);
@@ -44,6 +51,7 @@ export function useVisualProgress(
     el.addEventListener('scroll', schedule);
     window.addEventListener('pagehide', persist);
     return () => {
+      view.dom.removeEventListener('focus', syncCaret);
       persist();
       editor.off('selectionUpdate', schedule);
       el.removeEventListener('scroll', schedule);

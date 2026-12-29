@@ -159,13 +159,19 @@ export async function readTauriFileByPath(filePath: string): Promise<PaperlightD
   if (editable && version !== (await fileVersion(filePath)).version) {
     throw new Error('读取期间文件已被其他程序修改，请重新打开');
   }
+  const decoded = binary ? undefined : decodeText(bytes, format === 'spreadsheet');
+  const text = decoded?.textContent;
+  const lineEnding = format !== 'spreadsheet' && text?.includes('\r')
+    ? (!/(^|[^\r])\n|\r(?!\n)/.test(text) ? '\r\n' : !text.includes('\n') ? '\r' : undefined)
+    : undefined;
   return {
     id: createDocId(name),
+    lineEnding,
     name,
     path: filePath,
     extension: ext,
     format,
-    ...(binary ? { binaryContent: bytes } : decodeText(bytes, format === 'spreadsheet')),
+    ...(binary ? { binaryContent: bytes } : decoded),
     diskVersion: version,
     isDirty: false,
     lastModified: Date.now(),
@@ -305,7 +311,8 @@ export async function saveDocumentFile(
       const { saveMarkdownImages } = await import('../utils/markdownImages.ts');
       savedMarkdown = await saveMarkdownImages(content, sameFile ? targetPath : doc.path, targetPath, fs);
     }
-    const text = bom + (savedMarkdown ?? content);
+    const value = savedMarkdown ?? content;
+    const text = bom + (doc.lineEnding ? value.replace(/\r\n?|\n/g, doc.lineEnding) : value);
     const data = binary ?? encodeText(text, doc.textEncoding);
     try {
       const mode = existing?.info.mode;

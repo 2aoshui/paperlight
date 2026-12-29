@@ -19,7 +19,7 @@ interface Props {
   create: () => void;
   swap: () => void;
   save: (doc: Doc) => void;
-  change: (id: string, value: string) => void;
+  change: (id: string, value: string, requiresManualSave?: boolean) => void;
   convert: (title: string, md: string) => void;
   onCitation: (id: string) => void;
   request: FindRequest | null;
@@ -29,7 +29,7 @@ export function SplitPane({ doc, docs, active, setDoc, create, swap, save, chang
   const [width, setWidth] = useState(43);
   const side = useRef<HTMLElement>(null);
   const common = { onOutlineChange: ignore, onStatsChange: ignore, findRequest: request, readingKey: sourceKey(sourceOf(doc)) };
-  const onChange = (text: string) => change(doc.id, text);
+  const onChange = (text: string, requiresManualSave?: boolean) => change(doc.id, text, requiresManualSave);
   return <>
     <input aria-label="分屏宽度" type="range" min="24" max="74" value={width} onChange={(e) => setWidth(+e.target.value)}
       className="pl-split-grip" title="拖动调整分屏宽度"

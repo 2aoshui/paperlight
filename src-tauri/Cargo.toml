@@ -1,6 +1,6 @@
 [package]
 name = "paperlight"
-version = "0.5.0"
+version = "0.5.1"
 description = "Paperlight (轻笺) — Lightweight, free, open-source multi-format local document reader & WYSIWYG editor"
 authors = ["Paperlight Contributors"]
 license = "MIT"

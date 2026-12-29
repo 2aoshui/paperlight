@@ -4,7 +4,6 @@ import {
   Columns2,
   Search,
   MessageSquareText,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -13,6 +12,7 @@ import {
   Copy,
   CopyPlus,
   Download,
+  Ellipsis,
   ExternalLink,
   FileCode2,
   FileEdit,
@@ -24,9 +24,7 @@ import {
   FolderOpen,
   ListTree,
   Merge,
-  Moon,
   MoveHorizontal,
-  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Presentation,
@@ -35,8 +33,6 @@ import {
   Rows2,
   Save,
   Settings,
-  Sun,
-  Type,
   Upload,
   X,
 } from 'lucide-react';
@@ -46,7 +42,6 @@ import { ContextMenu, type ContextMenuItem } from './components/ContextMenu';
 import { NewFileModal } from './components/NewFileModal';
 import { RenameModal } from './components/RenameModal';
 import { SettingsModal } from './components/SettingsModal';
-import { ThemePicker } from './components/ThemePicker';
 import { UpdateModal } from './components/UpdateModal';
 import { ViewerErrorBoundary } from './components/ViewerErrorBoundary';
 import { useWorkbench } from './components/workspace/useWorkbench';
@@ -238,6 +233,8 @@ export default function App() {
   const [tabLayout, setTabLayout] = useState<'scroll' | 'wrap'>(() =>
     localStorage.getItem('pl_tab_layout') === 'wrap' ? 'wrap' : 'scroll'
   );
+  const [autoSave, setAutoSave] = useState(() => localStorage.getItem('pl_auto_save') !== 'false');
+  const [editingCell, setEditingCell] = useState(false);
   const [restoreSession, setRestoreSession] = useState<boolean>(
     () => localStorage.getItem('pl_restore_session') !== 'false'
   );
@@ -250,8 +247,8 @@ export default function App() {
   const isTauri = isTauriRuntime();
 
   // Popovers & Modals
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreAnchor = useRef<HTMLDivElement>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newFileModalOpen, setNewFileModalOpen] = useState(false);
@@ -399,6 +396,8 @@ export default function App() {
         if (nextTheme) setTheme(nextTheme);
       } else if (e.key === 'pl_font' && (e.newValue === 'sans' || e.newValue === 'serif' || e.newValue === 'mono')) {
         setFontMode(e.newValue);
+      } else if (e.key === 'pl_auto_save') {
+        setAutoSave(e.newValue !== 'false');
       } else if (e.key === 'pl_fontsize' && e.newValue) {
         const size = Number(e.newValue);
         if (size >= 13 && size <= 22) setFontSize(size);
@@ -408,7 +407,10 @@ export default function App() {
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  const { handleSaveDoc, confirmChanges, prompt } = useDocumentActions(live, setDocs, notify);
+  const { handleSaveDoc, confirmChanges, prompt, withPausedWrites, saveStatus } = useDocumentActions(
+    docs, live, setDocs, notify, isTauri && autoSave && sessionReady, editingCell ? activeDoc?.id : undefined
+  );
+  const status = isTauri && activeDoc ? saveStatus(activeDoc) : undefined;
   const [session] = useState(createDocumentSession);
   const [restoreOnStart] = useState(restoreSession);
   const warnRecovery = useCallback(() => notify('无法读写本地草稿，请及时手动保存'), [notify]);
@@ -551,7 +553,7 @@ export default function App() {
     }
   }, [docs, activeDocId, folderPath, restoreSession, sessionReady, checkpoint, warnRecovery]);
 
-  const beforeExit = useCallback(async () => {
+  const beforeExit = useCallback(() => withPausedWrites(async () => {
     const targets = live.current;
     if (!(await confirmChanges(targets, '退出或重启'))) return false;
     const snapshot = live.current;
@@ -567,7 +569,7 @@ export default function App() {
       // A failed checkpoint must not trap a user who explicitly chose discard.
       return live.current === snapshot;
     }
-  }, [checkpoint, confirmChanges, live, warnRecovery]);
+  }), [checkpoint, confirmChanges, live, warnRecovery, withPausedWrites]);
 
   useEffect(() => {
     if (!sessionReady) return;
@@ -731,15 +733,20 @@ export default function App() {
     localStorage.setItem('pl_fontsize', String(fontSize));
   }, [fontSize]);
 
-  // Close popovers on outside click
   useEffect(() => {
-    const close = () => {
-      setAppearanceOpen(false);
-      setExportOpen(false);
+    if (!moreOpen) return;
+    const anchor = moreAnchor.current;
+    anchor?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    const closeOutside = (e: Event) => {
+      if (!anchor?.contains(e.target as Node)) setMoreOpen(false);
     };
-    window.addEventListener('click', close);
-    return () => window.removeEventListener('click', close);
-  }, []);
+    document.addEventListener('pointerdown', closeOutside, true);
+    document.addEventListener('focusin', closeOutside, true);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside, true);
+      document.removeEventListener('focusin', closeOutside, true);
+    };
+  }, [moreOpen]);
 
   // Load current version & silently check for desktop updates on startup (primary window only)
   useEffect(() => {
@@ -836,7 +843,7 @@ export default function App() {
   );
 
   const handleDetachDocToNewWindow = useCallback(
-    async (docId: string, dropAtCursor: boolean) => {
+    (docId: string, dropAtCursor: boolean) => withPausedWrites(async () => {
       if (!isTauri) return;
       const doc = live.current.find((d) => d.id === docId);
       if (!doc) return;
@@ -857,12 +864,12 @@ export default function App() {
       } catch (err) {
         notify(err instanceof Error ? err.message : '无法将标签页拆出到新窗口');
       }
-    },
-    [checkpoint, isTauri, live, notify, removeDocAfterTransfer]
+    }),
+    [checkpoint, isTauri, live, notify, removeDocAfterTransfer, withPausedWrites]
   );
 
   const handleTransferDocToWindow = useCallback(
-    async (docId: string, targetLabel: string, insertIndex?: number | null) => {
+    (docId: string, targetLabel: string, insertIndex?: number | null) => withPausedWrites(async () => {
       if (!isTauri) return false;
       const doc = live.current.find((d) => d.id === docId);
       if (!doc) return false;
@@ -884,8 +891,8 @@ export default function App() {
         notify(err instanceof Error ? err.message : '无法将标签页合并到目标窗口');
         return false;
       }
-    },
-    [checkpoint, isTauri, live, notify, removeDocAfterTransfer]
+    }),
+    [checkpoint, isTauri, live, notify, removeDocAfterTransfer, withPausedWrites]
   );
 
   const handleTabPointerDown = useCallback(
@@ -1415,7 +1422,7 @@ export default function App() {
     [openOrFocusDocs, notify]
   );
 
-  const reloadDocs = useCallback(async (id?: string) => {
+  const reloadDocs = useCallback((id?: string) => withPausedWrites(async () => {
     const targets = live.current.filter((d) => d.path && (!id || d.id === id));
     if (!isTauri || !targets.length) {
       notify('当前没有可重新加载的磁盘文件');
@@ -1436,13 +1443,13 @@ export default function App() {
     }));
     if (!id && folderPath) await handleRefreshFolder();
     notify(count === targets.length ? `已重新加载 ${count} 个文档` : '部分文档无法重新加载或有新更改，已保留原内容');
-  }, [live, setDocs, isTauri, confirmChanges, folderPath, handleRefreshFolder, notify]);
+  }), [live, setDocs, isTauri, confirmChanges, folderPath, handleRefreshFolder, notify, withPausedWrites]);
 
   const handleReloadDocFromDisk = useCallback((doc: PaperlightDocument) => reloadDocs(doc.id), [reloadDocs]);
   const handleReloadAllDiskDocs = useCallback(() => reloadDocs(), [reloadDocs]);
 
   const handleRenameConfirm = useCallback(
-    async (nextName: string) => {
+    (nextName: string) => withPausedWrites(async () => {
       if (!renameTarget) return;
       const target = renameTarget;
       setRenameTarget(null);
@@ -1471,7 +1478,7 @@ export default function App() {
         }
 
         if (target.kind === 'doc' && target.docId) {
-          const existing = docs.find((d) => d.id === target.docId);
+          const existing = live.current.find((d) => d.id === target.docId);
           if (!existing) return;
           let updatedPath = existing.path;
           if (existing.path && isTauri) {
@@ -1502,8 +1509,8 @@ export default function App() {
       } catch (err) {
         notify(err instanceof Error ? err.message : '重命名失败');
       }
-    },
-    [renameTarget, docs, isTauri, folderPath, handleRefreshFolder, notify, setDocs]
+    }),
+    [renameTarget, live, isTauri, folderPath, handleRefreshFolder, notify, setDocs, withPausedWrites]
   );
 
   const handleExportHtml = useCallback(
@@ -1792,8 +1799,9 @@ export default function App() {
     [handleOpenFiles, handleReloadAllDiskDocs, isTauri]
   );
 
-  const handleUpdateText = useCallback((docId: string, textContent: string) => {
-    setDocs((prev) => prev.map((d) => d.id === docId ? withEdit(d, { textContent }) : d));
+  const handleUpdateText = useCallback((docId: string, textContent: string, requiresManualSave?: boolean) => {
+    setDocs((prev) => prev.map((d) => d.id === docId
+      ? withEdit(requiresManualSave ? { ...d, requiresManualSave: true } : d, { textContent }) : d));
   }, [setDocs]);
 
   const handleWorkbookChange = useCallback((docId: string, sheets: SheetModel[]) => {
@@ -2248,289 +2256,89 @@ export default function App() {
 
           {/* Right Utility Actions */}
           <div className="pl-topbar-actions">
-            {activeDoc && <button type="button" className="pl-icon-btn" title="查找当前文档 (Ctrl+F)"
-              onClick={() => tools.find(activeDoc.id)}><Search size={15}/></button>}
-            {activeDoc && <button type="button" className={`pl-icon-btn ${tools.right ? 'is-active' : ''}`}
-              title={tools.right ? '收起右侧分屏' : '分屏阅读与笔记'}
-              onClick={tools.toggleSplit}><Columns2 size={15}/></button>}
-            <button
-              type="button"
-              className={`pl-icon-btn ${tabLayout === 'wrap' ? 'is-active' : ''}`}
-              onClick={() => {
-                const next = tabLayout === 'scroll' ? 'wrap' : 'scroll';
-                setTabLayout(next);
-                notify(next === 'wrap' ? '已切换为多行标签排列' : '已切换为单行左右滑动（支持滚轮横向滚动）');
-              }}
-              title={
-                tabLayout === 'scroll'
-                  ? '切换为多行标签排列'
-                  : '切换为单行左右滑动'
-              }
-            >
-              {tabLayout === 'scroll' ? <Rows2 size={15} /> : <MoveHorizontal size={15} />}
-            </button>
-
-            <button
-              type="button"
-              className="pl-icon-btn"
-              onClick={handleOpenFiles}
-              title="打开文档 (Ctrl+O)"
-            >
+            <button type="button" className="pl-icon-btn" title="打开文档 (Ctrl+O)" aria-label="打开"
+              onClick={handleOpenFiles}>
               <FolderOpen size={15} />
-              <span style={{ fontSize: 12 }}>打开</span>
+              <span className="pl-open-label">打开</span>
             </button>
-
-            {activeDoc && (activeDoc.textContent !== undefined || activeDoc.format === 'spreadsheet') && (
-              <button
-                type="button"
-                className="pl-icon-btn"
-                onClick={handleSaveCurrent}
-                title="保存文档 (Ctrl+S)"
-              >
-                <Save size={15} />
-              </button>
-            )}
-
-            {/* Export Menu */}
-            {activeDoc && (
-              <div className="pl-popover-anchor" onClick={(e) => e.stopPropagation()}>
-                <button
-                  type="button"
-                  className={`pl-icon-btn ${exportOpen ? 'is-active' : ''}`}
-                  onClick={() => {
-                    setExportOpen((v) => !v);
-                    setAppearanceOpen(false);
-                  }}
-                  title="导出与打印"
-                >
-                  <Download size={15} />
+            {activeDoc && !activeDoc.pendingRead && (
+              <>
+                <button type="button" className={`pl-icon-btn ${tools.right ? 'is-active' : ''}`}
+                  title={tools.right ? '收起右侧分屏' : '分屏阅读与笔记'}
+                  aria-pressed={!!tools.right} onClick={tools.toggleSplit}>
+                  <Columns2 size={15} />
                 </button>
-
-                {exportOpen && (
-                  <div className="pl-popover">
-                    <div className="pl-popover-label">导出当前文档</div>
-                    {(activeDoc.textContent !== undefined || activeDoc.format === 'spreadsheet') && (
-                      <button
-                        type="button"
-                        className="pl-popover-item"
-                        onClick={() => {
-                          setExportOpen(false);
-                          handleSaveCurrent();
-                        }}
-                      >
-                        <span>保存 ({activeDoc.extension.toUpperCase()})</span>
-                        <Save size={13} />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="pl-popover-item"
-                      onClick={() => {
-                        setExportOpen(false);
-                        handleSaveDoc(activeDoc, true);
-                      }}
-                    >
-                      <span>另存为…</span>
-                      <Download size={13} />
-                    </button>
-                    {activeDoc.format === 'markdown' && (
-                      <button
-                        type="button"
-                        className="pl-popover-item"
-                        onClick={() => {
-                          setExportOpen(false);
-                          handleExportHtml();
-                        }}
-                      >
-                        <span>导出为独立 HTML</span>
-                        <FileCode2 size={13} />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="pl-popover-item"
-                      onClick={() => {
-                        setExportOpen(false);
-                        printCurrent();
-                      }}
-                    >
-                      <span>打印 / 另存为 PDF</span>
-                      <Printer size={13} />
-                    </button>
-                  </div>
+                {(activeDoc.textContent !== undefined || activeDoc.format === 'spreadsheet') && (
+                  <button type="button" className="pl-icon-btn" title="保存文档 (Ctrl+S)" aria-label="保存"
+                    onClick={handleSaveCurrent}>
+                    <Save size={15} />
+                  </button>
                 )}
-              </div>
+              </>
             )}
 
-            {/* Appearance & Theme Popover */}
-            <div
-              className="pl-popover-anchor"
-              onClick={(e) => e.stopPropagation()}
+            <div className="pl-popover-anchor" ref={moreAnchor}
               onKeyDown={(e) => {
-                if (appearanceOpen && e.key === 'Escape') {
-                  setAppearanceOpen(false);
+                if (e.ctrlKey || e.metaKey || e.altKey) return;
+                // The spreadsheet also handles arrows and Enter at the window level.
+                e.stopPropagation();
+                if (e.key === 'Escape' && moreOpen) {
+                  e.preventDefault();
+                  setMoreOpen(false);
                   e.currentTarget.querySelector('button')?.focus();
+                } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+                  e.preventDefault();
+                  if (!moreOpen) return setMoreOpen(true);
+                  const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+                  const index = items.indexOf(e.target as HTMLButtonElement);
+                  const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 :
+                    (index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+                  items[next]?.focus();
                 }
-              }}
-            >
-              <button
-                type="button"
-                className={`pl-icon-btn ${appearanceOpen ? 'is-active' : ''}`}
-                onClick={() => {
-                  setAppearanceOpen((v) => !v);
-                  setExportOpen(false);
-                }}
-                title="主题与排版设置"
-                aria-label="主题与排版设置"
-                aria-expanded={appearanceOpen}
-              >
-                <Palette size={15} />
+              }}>
+              <button type="button" className={`pl-icon-btn ${moreOpen ? 'is-active' : ''}`}
+                title="更多" aria-label="更多" aria-haspopup="menu" aria-expanded={moreOpen}
+                aria-controls={moreOpen ? 'pl-topbar-menu' : undefined}
+                onClick={() => setMoreOpen((open) => !open)}>
+                <Ellipsis size={17} />
               </button>
-
-              {appearanceOpen && (
-                <div className="pl-popover pl-appearance-popover">
-                  <div className="pl-popover-label pl-theme-heading">
-                    纸感主题
-                    <span>
-                      {theme.mode === 'dark' ? <Moon size={13} /> : <Sun size={13} />}
-                      {theme.name}
-                    </span>
-                  </div>
-                  <ThemePicker theme={theme} onChange={setTheme} compact />
-
-                  <div className="pl-popover-divider" />
-                  <div className="pl-appearance-controls">
-                    <div className="pl-popover-label">顶部标签栏</div>
-                    <div className="pl-appearance-options">
-                      <button
-                        type="button"
-                        className={`pl-pill-btn ${tabLayout === 'scroll' ? 'is-active' : ''}`}
-                        onClick={() => setTabLayout('scroll')}
-                      >
-                        单行滑动
+              {moreOpen && (
+                <div id="pl-topbar-menu" role="menu" aria-label="更多" className="pl-popover pl-more-menu"
+                  onClick={() => setMoreOpen(false)}>
+                  {activeDoc && !activeDoc.pendingRead && (
+                    <>
+                      <button type="button" role="menuitem" tabIndex={-1} className="pl-popover-item"
+                        onClick={() => tools.find(activeDoc.id)}>
+                        <Search size={14} />查找当前文档<kbd>Ctrl+F</kbd>
                       </button>
-                      <button
-                        type="button"
-                        className={`pl-pill-btn ${tabLayout === 'wrap' ? 'is-active' : ''}`}
-                        onClick={() => setTabLayout('wrap')}
-                      >
-                        多行排列
+                      <button type="button" role="menuitem" tabIndex={-1} className="pl-popover-item"
+                        onClick={() => handleSaveDoc(activeDoc, true)}>
+                        <Download size={14} />另存为…<kbd>Ctrl+Shift+S</kbd>
                       </button>
-                    </div>
-
-                    <div className="pl-popover-label">正文字体</div>
-                    <div className="pl-appearance-options">
-                      {(
-                        [
-                          ['sans', '无衬线'],
-                          ['serif', '衬线书卷'],
-                          ['mono', '等宽'],
-                        ] as Array<[FontFamilyMode, string]>
-                      ).map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className={`pl-pill-btn ${fontMode === id ? 'is-active' : ''}`}
-                          onClick={() => setFontMode(id)}
-                        >
-                          {label}
+                      {activeDoc.format === 'markdown' && (
+                        <button type="button" role="menuitem" tabIndex={-1} className="pl-popover-item"
+                          onClick={() => handleExportHtml()}>
+                          <FileCode2 size={14} />导出为独立 HTML
                         </button>
-                      ))}
-                    </div>
-
-                    <div className="pl-popover-label">字号 ({fontSize}px)</div>
-                    <div className="pl-appearance-options">
-                      <button
-                        type="button"
-                        className="pl-pill-btn"
-                        onClick={() => setFontSize((s) => Math.max(13, s - 1))}
-                      >
-                        A-
+                      )}
+                      <button type="button" role="menuitem" tabIndex={-1} className="pl-popover-item" onClick={printCurrent}>
+                        <Printer size={14} />打印 / 另存为 PDF<kbd>Ctrl+P</kbd>
                       </button>
-                      <button
-                        type="button"
-                        className="pl-pill-btn"
-                        onClick={() => setFontSize(16)}
-                      >
-                        默认
-                      </button>
-                      <button
-                        type="button"
-                        className="pl-pill-btn"
-                        onClick={() => setFontSize((s) => Math.min(22, s + 1))}
-                      >
-                        A+
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="pl-popover-divider" />
-                  <button
-                    type="button"
-                    className={`pl-popover-item ${focusMode ? 'is-selected' : ''}`}
-                    onClick={() => setFocusMode((v) => !v)}
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                      <Focus size={14} />
-                      专注模式
-                    </span>
-                    {focusMode && <Check size={14} />}
+                      <div className="pl-popover-divider" role="separator" />
+                    </>
+                  )}
+                  <button type="button" role="menuitem" tabIndex={-1} className="pl-popover-item"
+                    onClick={() => setTabLayout((layout) => layout === 'scroll' ? 'wrap' : 'scroll')}>
+                    {tabLayout === 'scroll' ? <><Rows2 size={14} />标签多行排列</> :
+                      <><MoveHorizontal size={14} />标签单行滚动</>}
                   </button>
-                  <button
-                    type="button"
-                    className={`pl-popover-item ${typewriterMode ? 'is-selected' : ''}`}
-                    onClick={() => setTypewriterMode((v) => !v)}
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                      <Type size={14} />
-                      打字机模式
-                    </span>
-                    {typewriterMode && <Check size={14} />}
-                  </button>
-                  <div className="pl-popover-divider" />
-                  <button
-                    type="button"
-                    className="pl-popover-item"
-                    onClick={() => {
-                      setAppearanceOpen(false);
-                      setSettingsOpen(true);
-                    }}
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                      <Settings size={14} />
-                      更多偏好设置…
-                    </span>
-                    <span className="pl-kbd">Ctrl+,</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="pl-popover-item"
-                    onClick={() => {
-                      setAppearanceOpen(false);
-                      setUpdateModalOpen(true);
-                    }}
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                      <RefreshCw size={14} />
-                      检查更新
-                    </span>
-                    <span style={{ fontSize: 11, color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                      {updateResult?.available && <span className="pl-update-dot" />}
-                      v{appVersion}
-                    </span>
+                  <button type="button" role="menuitem" tabIndex={-1} className="pl-popover-item"
+                    onClick={() => setPaletteOpen(true)}>
+                    <Command size={14} />命令面板<kbd>Ctrl+K</kbd>
                   </button>
                 </div>
               )}
             </div>
-
-            <button
-              type="button"
-              className="pl-icon-btn"
-              onClick={() => setPaletteOpen(true)}
-              title="命令面板 (Ctrl+K)"
-            >
-              <Command size={14} />
-            </button>
           </div>
 
           {/* Native-feel Themed Window Controls (Desktop Only) */}
@@ -2964,7 +2772,7 @@ export default function App() {
                   focusMode={focusMode}
                   typewriterMode={typewriterMode}
                   onToggleSourceMode={() => setSourceMode((v) => !v)}
-                  onChange={(next) => handleUpdateText(activeDoc.id, next)}
+                  onChange={(next, review) => handleUpdateText(activeDoc.id, next, review)}
                   onOutlineChange={setOutline}
                   onStatsChange={setStats}
                   scrollToHeadingId={scrollTarget?.id}
@@ -3020,6 +2828,7 @@ export default function App() {
                   binaryContent={activeDoc.binaryContent}
                   initialSheets={activeDoc.sheets}
                   onWorkbookChange={(sheets) => handleWorkbookChange(activeDoc.id, sheets)}
+                  onEditingChange={setEditingCell}
                   onOutlineChange={setOutline}
                   onStatsChange={setStats}
                   onConvertToMarkdown={handleConvertToMarkdown}
@@ -3103,6 +2912,8 @@ export default function App() {
             </button>
           )}
           <span>{activeDoc ? stats.label : '就绪 · 支持拖放打开任意文档'}</span>
+          {status && <span className="pl-save-status" role="status" title={status.detail}
+            style={{ color: status.warning ? 'var(--danger, #cf5b48)' : undefined }}>{status.label}</span>}
         </div>
 
         <div className="pl-status-group">
@@ -3137,7 +2948,10 @@ export default function App() {
               专注
             </button>
           )}
-          <span>{theme.name}</span>
+          <button type="button" className="pl-status-btn" title="更改主题与外观"
+            onClick={() => setSettingsOpen(true)}>
+            {theme.name}
+          </button>
           <button
             type="button"
             className={`pl-status-btn ${updateResult?.available ? 'is-active' : ''}`}
@@ -3199,6 +3013,11 @@ export default function App() {
         focusMode={focusMode}
         typewriterMode={typewriterMode}
         tabLayout={tabLayout}
+        autoSave={isTauri ? autoSave : undefined}
+        onAutoSaveToggle={() => {
+          localStorage.setItem('pl_auto_save', String(!autoSave));
+          setAutoSave(!autoSave);
+        }}
         restoreSession={restoreSession}
         showSamples={showSamples}
         appVersion={appVersion}

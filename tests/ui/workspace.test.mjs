@@ -90,7 +90,7 @@ test('welcome formulas and diagram survive an unrelated edit and HTML export', a
   assert.match(text, /\$E = mc\^2\$/);
   assert.ok(text.includes('\\int_{-\\infty}'));
   assert.ok(text.includes('```mermaid'));
-  await page.locator('button[title="导出与打印"]').click();
+  await page.locator('button[title="更多"]').click();
   const download = page.waitForEvent('download');
   await page.getByText('导出为独立 HTML').first().click();
   const html = await readFile(await (await download).path(), 'utf8');
@@ -411,7 +411,7 @@ test('desktop IPC opens only the active file, recovers drafts and guards reload 
           case 'take_transferred_docs': return [];
           case 'plugin:window|is_maximized': return false;
           case 'plugin:event|listen': listeners[args.event] = callbacks[args.handler]; return args.handler;
-          case 'plugin:app|version': return '0.5.0';
+          case 'plugin:app|version': return '0.5.1';
           case 'plugin:fs|lstat': return { mtime: 1, size: 4, isFile: true };
           case 'plugin:fs|read_file':
             window.diskReads.push(args.path);
@@ -458,6 +458,85 @@ test('desktop IPC opens only the active file, recovers drafts and guards reload 
   await p.waitForFunction(() => window.destroyed);
 });
 
+test('compact toolbar keeps four primary actions and keyboard-accessible commands', async (t) => {
+  const p = await workspace(t, { 'note.md': 'draft' });
+  const toolbar = p.locator('.pl-topbar-actions');
+  assert.deepEqual(await toolbar.locator('button').evaluateAll((buttons) => buttons.map((b) => b.title)),
+    ['打开文档 (Ctrl+O)', '分屏阅读与笔记', '保存文档 (Ctrl+S)', '更多']);
+  const more = toolbar.getByRole('button', { name: '更多' });
+  await p.locator('.ProseMirror').getByText('draft').waitFor();
+  await more.click();
+  const focused = p.locator('.pl-more-menu [role=menuitem]:focus');
+  await focused.filter({ hasText: '查找当前文档' }).waitFor();
+  await p.keyboard.press('ArrowDown');
+  await focused.filter({ hasText: '另存为' }).waitFor();
+  await p.keyboard.press('Escape');
+  await p.locator('.pl-more-menu').waitFor({ state: 'detached' });
+  assert.ok(await more.evaluate((b) => b === document.activeElement));
+  await p.keyboard.press('Control+k');
+  await p.locator('.pl-palette-input').fill('分屏');
+  await p.locator('.pl-palette-item').filter({ hasText: '分屏阅读与笔记' }).first().waitFor();
+});
+
+test('desktop background save pauses during composition, close confirmation and unsafe Markdown edits', async (t) => {
+  const p = await workspace(t, {}, {}, () => {
+    const paths = ['D:/front.md', 'D:/working.md'];
+    const disk = window.disk = {
+      [paths[0]]: new TextEncoder().encode('---\ntitle: keep\n---\n\nHello'),
+      [paths[1]]: new TextEncoder().encode('draft'),
+    };
+    window.writes = [];
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+    window.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+      transformCallback() { return 1; },
+      async invoke(cmd, args, options) {
+        switch (cmd) {
+          case 'take_open_files': return paths.splice(0);
+          case 'is_primary_window': return true;
+          case 'list_other_windows':
+          case 'take_transferred_docs': return [];
+          case 'plugin:app|version': return '0.5.1';
+          case 'plugin:fs|lstat': return { mtime: 1, size: disk[args.path].length, isFile: true };
+          case 'plugin:fs|read_file': return disk[args.path];
+          case 'plugin:fs|exists': return args.path in disk;
+          case 'plugin:fs|write_file': disk[decodeURIComponent(options.headers.path)] = args; return;
+          case 'plugin:fs|rename': {
+            window.writes.push(args.newPath);
+            disk[args.newPath] = disk[args.oldPath];
+            delete disk[args.oldPath];
+            return;
+          }
+          default: return null;
+        }
+      },
+    };
+  });
+  const visual = p.locator('main .ProseMirror');
+  const status = p.locator('.pl-save-status');
+  await visual.getByText('draft', { exact: true }).waitFor();
+  await insert(p, 'x');
+  await visual.dispatchEvent('compositionstart', { bubbles: true });
+  await p.waitForTimeout(1750);
+  assert.deepEqual(await p.evaluate(() => window.writes), []);
+  await visual.dispatchEvent('compositionend', { bubbles: true });
+  await status.filter({ hasText: '已自动保存' }).waitFor();
+  assert.deepEqual(await p.evaluate(() => window.writes), ['D:/working.md']);
+  await insert(p, 'discard-');
+  await p.keyboard.press('Control+w');
+  const discard = p.getByRole('dialog').getByText('放弃更改');
+  await discard.waitFor();
+  await p.waitForTimeout(1750);
+  await discard.click();
+  await visual.getByText('Hello').waitFor();
+  await insert(p, 'extra');
+  await status.filter({ hasText: '需手动保存' }).waitFor();
+  await p.waitForTimeout(1750);
+  assert.deepEqual(await p.evaluate(() => window.writes), ['D:/working.md']);
+  assert.match(await p.evaluate(() => new TextDecoder().decode(window.disk['D:/front.md'])), /^---\ntitle: keep/);
+  assert.equal(await p.evaluate(() => new TextDecoder().decode(window.disk['D:/working.md']).trim()), 'xdraft');
+});
+
 test('desktop update checks for unsaved work after download and before installation', async (t) => {
   const p = await workspace(t, { 'draft.md': 'initial' }, {}, () => {
     window.updaterCalls = [];
@@ -472,8 +551,8 @@ test('desktop update checks for unsaved work after download and before installat
           case 'take_transferred_docs':
           case 'take_open_files': return [];
           case 'plugin:window|is_maximized': return false;
-          case 'plugin:app|version': return '0.5.0';
-          case 'plugin:updater|check': return { rid: 9, currentVersion: '0.5.0', version: 'test' };
+          case 'plugin:app|version': return '0.5.1';
+          case 'plugin:updater|check': return { rid: 9, currentVersion: '0.5.1', version: 'test' };
           case 'plugin:updater|download': window.updaterCalls.push('download'); return 10;
           case 'plugin:updater|install': window.updaterCalls.push('install'); return;
           case 'plugin:process|restart': window.updaterCalls.push('restart'); return;
@@ -483,7 +562,7 @@ test('desktop update checks for unsaved work after download and before installat
     };
   });
   await insert(p, 'edit-');
-  await p.locator('button.pl-status-btn').filter({ hasText: /v0\.5\.0|可更新/ }).click();
+  await p.locator('button.pl-status-btn').filter({ hasText: /v0\.5\.1|可更新/ }).click();
   const update = p.getByText('立即更新并重启', { exact: true });
   const dialog = p.getByRole('dialog');
   await update.click();

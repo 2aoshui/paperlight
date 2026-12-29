@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { assertCompatibleExtension, readTauriFileByPath, pathKey } from '../src/services/fileService.ts';
-import { withEdit, acknowledgeSave, writeSnapshot } from '../src/services/documentSave.ts';
+import { withEdit, acknowledgeSave, writeSnapshot, manualSaveReason } from '../src/services/documentSave.ts';
 import { restoreDocuments } from '../src/services/documentSession.ts';
 import { parseWorkbookFromInput } from '../src/components/viewers/spreadsheet/xlsxCodec.ts';
 import * as XLSX from 'xlsx';
@@ -65,6 +65,28 @@ test('GBK reports roundtrip on disk and require a UTF-8 copy for unrepresentable
   env.dest = '/copy.csv';
   await writeSnapshot(edit, true, other);
   assert.equal(Buffer.from(env.staged).toString(), edit.textContent);
+});
+
+test('automatic save preserves Windows line endings after source editor normalization', async (t) => {
+  const env = disk(t, '/note.md', Buffer.from('A\r\n\r\nB\r\n'));
+  const doc = await readTauriFileByPath('/note.md');
+  const current = withEdit(doc, { textContent: 'A\n\nB2\n' });
+  assert.equal(manualSaveReason(current), undefined);
+  await writeSnapshot(current, false, other);
+  assert.equal(Buffer.from(env.original).toString(), 'A\r\n\r\nB2\r\n');
+});
+
+test('do not silently overwrite samples, restored drafts or content requiring review', () => {
+  const doc = { path: 'readme.md', diskVersion: '1:10:', textContent: 'test', isDirty: true, format: 'markdown' };
+  for (const diff of [{ path: undefined }, { diskVersion: undefined }, { isSample: true },
+    { recovered: true }, { requiresManualSave: true }, { pendingRead: true },
+    { format: 'spreadsheet', sheets: [{}], extension: 'xlsx' }]) {
+    assert.ok(manualSaveReason({ ...doc, ...diff }));
+  }
+  const approved = acknowledgeSave({ ...doc, recovered: true }, doc, {
+    savedName: doc.path, savedPath: doc.path, diskVersion: '2:', textContent: 'test',
+  });
+  assert.equal(manualSaveReason(approved), undefined);
 });
 
 test('invalid UTF-8 cannot silently introduce replacement characters on save', async (t) => {
@@ -148,6 +170,7 @@ test('recovery prefers dirty records, restores sheets and long drafts, and defer
   const docs = restoreDocuments(entries, drafts, () => undefined, true);
   assert.equal(docs.length, 5);
   assert.equal(docs[0].textContent, '未保存');
+  assert.equal(docs[0].recovered, true);
   assert.equal(docs[1].pendingRead, true);
   assert.equal(docs[2].textContent, 'legacy');
   assert.equal(docs[3].textContent.length, 500000);

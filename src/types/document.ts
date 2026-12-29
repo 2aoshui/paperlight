@@ -55,6 +55,12 @@ export interface PaperlightDocument {
   /** Recreate the editor when the user explicitly reloads a file. */
   generation?: number;
   diskVersion?: string;
+  /** Preserve existing Windows / classic Mac line endings after editor normalization. */
+  lineEnding?: '\r\n' | '\r';
+  /** Never overwrite a disk file just because an unconfirmed draft was restored. */
+  recovered?: boolean;
+  /** Visual editing may have omitted markup that the editor cannot round-trip. */
+  requiresManualSave?: boolean;
   /** Only workbooks produced in this session may be rewritten in place. */
   ownWorkbook?: boolean;
   pendingRead?: boolean;

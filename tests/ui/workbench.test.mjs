@@ -186,7 +186,7 @@ function mockLibrary() {
           if (sessionStorage.delivered) return [];
           sessionStorage.delivered = 'yes';
           return [path];
-        case 'plugin:app|version': return '0.5.0';
+        case 'plugin:app|version': return '0.5.1';
         case 'plugin:fs|read_dir':
           if (args.path === 'D:/library') return [
             { name: 'notes', isDirectory: true }, { name: 'guide.md', isFile: true },

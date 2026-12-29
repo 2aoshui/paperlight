@@ -51,8 +51,9 @@ export function restoreDocuments(
 ) {
   const docs: Doc[] = [];
   const records = new Map(drafts.map((d) => [d.id, d]));
-  const append = (doc?: Doc) => {
-    if (!doc || docs.some((d) => d.id === doc.id)) return;
+  const append = (record?: Doc) => {
+    if (!record || docs.some((d) => d.id === record.id)) return;
+    const doc = record.path && record.isDirty ? { ...record, recovered: true } : record;
     const idx = docs.findIndex((d) => doc.path && d.path && pathKey(doc.path) === pathKey(d.path));
     if (idx < 0) docs.push(doc);
     else if (doc.isDirty && !docs[idx].isDirty) docs[idx] = doc;

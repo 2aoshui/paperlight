@@ -8,12 +8,43 @@ import { markdownExtensions } from '../src/components/viewers/markdown/extension
 import { highlightKey, highlightMatches, highlightPlugin, replaceMatches, textMatches } from '../src/components/viewers/markdown/find.ts';
 import { linkAddress } from '../src/components/viewers/markdown/links.ts';
 import { restoreVisualState } from '../src/components/viewers/markdown/serialize.ts';
+import { visualEditNeedsManualSave } from '../src/components/viewers/markdown/visualSave.ts';
 import { mapMarkdownImages } from '../src/utils/markdownCodec.ts';
 import { inlineLocalImages, relativeImagePath, saveMarkdownImages } from '../src/utils/markdownImages.ts';
 
 const schema = getSchema(markdownExtensions);
 const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4z8DwHwAFAAH/VscvDQAAAABJRU5ErkJggg==';
 const png = Uint8Array.from(atob(image.split(',')[1]), c => c.charCodeAt(0));
+
+test('visual imports protect front matter, raw comments, reference definitions and MDX components', () => {
+  for (const source of [
+    '\uFEFF---\r\ntitle: demo\r\n---\r\n\r\n正文',
+    '---\ntags: [design]\n...\n正文',
+    '+++\ntitle = "demo"\n+++\n正文',
+    '普通段落 <!-- keep --> 正文',
+    '> <!-- hidden -->',
+    '[//]: # (保留注释)',
+    '[id]: https://example.org',
+    '<Component answer="42" />',
+    '请查看 <UI.Card color="green" />。',
+    '<Widget action={() => setState(true)} />',
+    '<>内容</>',
+    '<details><summary>摘要</summary>原文</details>',
+  ]) assert.equal(visualEditNeedsManualSave(source), true, source);
+});
+
+test('ordinary Markdown, autolinks and code examples remain eligible for visual autosave', () => {
+  for (const source of [
+    '# 标题\n\n正文 **高亮** [链接](https://example.org)',
+    '普通段落\n\n---\n\n新段落',
+    '---\n\n正文\n\n---\n',
+    '正文 <u>下划线</u> 和 <https://example.org>',
+    '普通比较 a < b，公式 $a < b$',
+    '示例 \x60<!-- comment -->\x60 和 \x60<Card />\x60',
+    '~~~mdx\n---\ntitle: demo\n---\n<!-- 示例 -->\n<Component />\n~~~',
+    '![封面](' + image + ')',
+  ]) assert.equal(visualEditNeedsManualSave(source), false, source);
+});
 
 test('visual search matches marked runs without crossing image and paragraph boundaries', () => {
   const doc = schema.node('doc', null, [

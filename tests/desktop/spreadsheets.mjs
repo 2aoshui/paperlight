@@ -68,6 +68,18 @@ export async function testSpreadsheets({ page, dir, openFile, check }) {
   await close(notes);
   await check('TSV 回车后立即保存，磁盘保留制表符、日期与行尾空字段');
 
+  const sample = await open('auto.csv', csv);
+  await cell(1, 2).dblclick();
+  await editor.fill('未确认');
+  await page.waitForTimeout(1800);
+  assert.equal(await readFile(sample.path, 'utf8'), csv);
+  await editor.fill('已确认');
+  await page.keyboard.press('Enter');
+  await sample.tab.locator('.pl-tab-dirty').waitFor({ state: 'detached' });
+  assert.equal(await readFile(sample.path, 'utf8'), csv.replace('原文', '已确认'));
+  await close(sample);
+  await check('CSV 输入中不写盘，回车后自动保存且保留 BOM 和 CRLF');
+
   const rows = Array.from({ length: 2500 }, (_, r) =>
     Array.from({ length: 20 }, (_, c) => r * 20 + c + 1).join(','));
   const large = await open('grid.csv', rows.join('\r\n'));

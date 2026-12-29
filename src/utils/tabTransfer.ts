@@ -9,7 +9,7 @@ export interface TransferDocPayload {
   textContent?: string;
   binaryBase64?: string;
   editorState?: Pick<PaperlightDocument, 'sheets' | 'revision' | 'diskVersion' | 'textEncoding' |
-    'utf8Bom' | 'ownWorkbook' | 'sampleId'>;
+    'utf8Bom' | 'ownWorkbook' | 'sampleId' | 'lineEnding' | 'requiresManualSave' | 'recovered'>;
   isDirty: boolean;
   isSample?: boolean;
   lastModified: number;
@@ -76,6 +76,7 @@ export function serializeDocumentForTransfer(doc: PaperlightDocument): TransferD
   const payload: TransferDocPayload = {
     editorState: {
       sheets: doc.isDirty ? doc.sheets : undefined, revision: doc.revision, diskVersion: doc.diskVersion,
+      lineEnding: doc.lineEnding, requiresManualSave: doc.requiresManualSave, recovered: doc.recovered,
       textEncoding: doc.textEncoding, utf8Bom: doc.utf8Bom, ownWorkbook: doc.ownWorkbook, sampleId: doc.sampleId,
     },
     id: doc.id,

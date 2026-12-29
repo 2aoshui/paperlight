@@ -162,7 +162,7 @@ test('mock desktop opens relative images, copies them on Save As and embeds them
       async invoke(cmd, args, options) {
         switch (cmd) {
           case 'take_open_files': return paths.splice(0);
-          case 'plugin:app|version': return '0.5.0';
+          case 'plugin:app|version': return '0.5.1';
           case 'plugin:fs|lstat': return { mtime: 1, size: disk[args.path].length, isFile: true };
           case 'plugin:fs|read_file': return disk[args.path];
           case 'plugin:fs|exists': return args.path in disk;
@@ -183,7 +183,7 @@ test('mock desktop opens relative images, copies them on Save As and embeds them
   const copy = await page.evaluate(() => new TextDecoder().decode(window.disk['D:\\副本\\copy.md']));
   assert.match(copy, /!\[封面\]\(\.\/copy\.assets\//);
   await page.locator('.ProseMirror img[alt="封面"][src^="data:image/png"]').waitFor();
-  await page.locator('button[title="导出与打印"]').click();
+  await page.getByRole('button', { name: '更多', exact: true }).click();
   const download = page.waitForEvent('download');
   await page.getByText('导出为独立 HTML').first().click();
   const html = await readFile(await (await download).path(), 'utf8');
